@@ -4,7 +4,7 @@ Type, photograph or say a calculus or linear algebra problem. StepSolve shows se
 
 The full design and phase plan are in [DESIGN.md](DESIGN.md).
 
-**Status:** phase 1, the skeleton. The stack runs and reports its own health. Nothing solves yet.
+**Status:** phase 2. The parser and canonicalizer are done; solving arrives in phase 3.
 
 ## Run it locally
 
@@ -18,10 +18,19 @@ make check      # lint, type-check, tests, web build
 make down
 ```
 
+See what the parser and canonicalizer make of a problem:
+
+```sh
+uv run stepsolve-parse '\int_0^2 x^2\,dx'
+uv run stepsolve-parse --json 'x^2 = 4'
+uv run python -m stepsolve_core.bench   # parse + canonicalize timings
+```
+
 ## Layout
 
 | Path | What |
 |---|---|
+| `packages/core` | Parser (LaTeX/plain text → tree), canonicalizer (tree → normal form → hash), SymPy bridge, LaTeX printer |
 | `services/api` | FastAPI app (`/api/healthz`, `/api/readyz`) |
 | `services/worker` | Solver worker (phase 1: heartbeat only) |
 | `web` | React + TypeScript frontend (Vite) |

@@ -7,7 +7,7 @@ setup:            ## Install Python and web dependencies
 lint:             ## Ruff lint + format check, strict mypy
 	uv run ruff check .
 	uv run ruff format --check .
-	uv run mypy services
+	uv run mypy packages services
 
 test:             ## Python unit tests
 	uv run pytest -q
@@ -18,6 +18,7 @@ web-check:        ## Frontend type-check, tests, build
 check: lint test web-check   ## Everything CI runs except the Compose smoke test
 
 up:               ## Start the local stack (Postgres, Redis, API, worker)
+	@docker info >/dev/null 2>&1 || { echo "Docker isn't running. Start OrbStack (open -a OrbStack) or Docker Desktop, then retry." >&2; exit 1; }
 	docker compose up -d --build
 
 down:
