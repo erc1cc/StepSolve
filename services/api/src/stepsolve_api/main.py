@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
+from collections.abc import Awaitable, Callable
 
 import redis
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -56,12 +58,30 @@ def default_checks() -> dict[str, Check]:
     }
 
 
+ORIGIN_HEADER = "x-origin-verify"
+
+
 def create_app(
     checks: dict[str, Check] | None = None,
     solver: Solver | None = None,
     status_client: redis.Redis | None = None,
+    origin_secret: str | None = None,
 ) -> FastAPI:
     app = FastAPI(title="StepSolve API", version="0.1.0")
+    # In production only CloudFront may call the API: it adds this header, and the
+    # instance's firewall only admits CloudFront's addresses. Unset locally.
+    secret = origin_secret if origin_secret is not None else os.environ.get("ORIGIN_SECRET", "")
+    if secret:
+
+        @app.middleware("http")
+        async def require_origin_header(
+            request: Request, call_next: Callable[[Request], Awaitable[Response]]
+        ) -> Response:
+            given = request.headers.get(ORIGIN_HEADER, "")
+            if not hmac.compare_digest(given.encode(), secret.encode()):
+                return JSONResponse(status_code=403, content={"error": "forbidden"})
+            return await call_next(request)
+
     app.state.checks = checks if checks is not None else default_checks()
     # The solve call blocks on Redis for up to its own deadline: no socket timeout.
     app.state.solver = solver if solver is not None else RedisSolver(redis_client(None))

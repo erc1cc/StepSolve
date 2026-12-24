@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+github_repo = "your-github-name/stepsolve"
+alert_email = "you@example.com"
+
+# Optional:
+# monthly_budget_usd = 10
+# use_spot           = false        # on-demand: no interruptions, about $4/month more
+# instance_type      = "t4g.small"  # 2 GiB, about twice the instance price
+# domain_name        = "stepsolve.example.com"
+# hosted_zone_name   = "example.com"

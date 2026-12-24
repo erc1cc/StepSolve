@@ -4,7 +4,7 @@ Type, photograph or say a calculus or linear algebra problem. StepSolve shows se
 
 The full design and phase plan are in [DESIGN.md](DESIGN.md).
 
-**Status:** phase 3, plus a first web UI (pulled forward from phase 6). Typed problems are solved with SymPy-only methods, each step verified, inside a sandboxed process pool, and shown in the browser. Phase 4 is the first AWS deploy.
+**Status:** phase 4. Typed problems (including definite and double integrals) are solved with SymPy-only methods, each step verified, inside a sandboxed process pool, and shown in the browser. The AWS deploy (Terraform, GitHub Actions, one EC2 instance behind CloudFront) is written and checked locally; [DEPLOY.md](DEPLOY.md) walks through deploying it. Phase 5 replaces the Redis job hand-off with SQS and DynamoDB.
 
 ## Run it locally
 
@@ -15,6 +15,7 @@ make setup         # Python + web dependencies
 make smoke         # start the stack, wait until ready, solve a problem through it
 make check         # lint, type-check, tests, web build
 make sandbox-test  # sandbox abuse tests inside the worker image (seccomp + cgroups on)
+make infra-check   # terraform fmt + validate (no AWS calls)
 make web           # the UI at http://localhost:5173 (with the stack up)
 make down
 ```
@@ -67,6 +68,9 @@ Until phase 5 adds SQS and DynamoDB, the API hands jobs to the worker over a Red
 | `services/worker` | Runs the pool, fed from Redis; heartbeat for readiness |
 | `golden/typed.json` | Typed golden set: input, kind, methods that must verify, expected answer |
 | `web` | React + TypeScript frontend (Vite) |
-| `compose.yaml` | Local stack; also what runs on the production EC2 box |
+| `compose.yaml` | Local stack |
+| `deploy/` | What runs on the EC2 instance: `compose.prod.yaml`, `deploy.sh`, nightly `backup.sh` |
+| `infra/` | Terraform: VPC, EC2, CloudFront, S3, ECR, SSM secrets, GitHub OIDC role, budget; `bootstrap/` makes the state bucket |
+| `.github/workflows/` | `ci.yml` (lint, tests, sandbox, smoke, terraform) and `deploy.yml` (images → ECR, web → S3, SSM restart, smoke test) |
 | `scripts/smoke.sh` | Waits for readiness, then solves a problem end to end |
 | `scripts/bench_solve.py` | End-to-end timings over the golden set |

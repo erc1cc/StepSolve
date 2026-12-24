@@ -1,4 +1,4 @@
-.PHONY: setup check test lint web-check web up down smoke sandbox-test
+.PHONY: setup check test lint web-check web up down smoke sandbox-test infra-check
 
 setup:            ## Install Python and web dependencies
 	uv sync --all-packages
@@ -36,3 +36,11 @@ sandbox-test:     ## Abuse tests inside the worker image: seccomp, rlimits and c
 	docker run --rm --cgroupns=private --cap-drop=ALL \
 		--cap-add=SYS_ADMIN --cap-add=SETUID --cap-add=SETGID --cap-add=CHOWN \
 		stepsolve-sandbox-test
+
+infra-check:      ## Terraform fmt + validate (no AWS calls, no state)
+	terraform -chdir=infra fmt -check -recursive
+	terraform -chdir=infra init -backend=false -input=false >/dev/null
+	terraform -chdir=infra validate
+	terraform -chdir=infra/bootstrap init -backend=false -input=false >/dev/null
+	terraform -chdir=infra/bootstrap validate
+	bash -n deploy/deploy.sh deploy/backup.sh infra/user_data.sh

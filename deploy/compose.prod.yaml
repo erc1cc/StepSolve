@@ -1,0 +1,76 @@
+# Production stack on the EC2 instance. deploy.sh writes .env (image tags and secrets
+# from SSM Parameter Store) next to this file and runs `docker compose up -d`.
+# Sized for a t4g.micro (1 GiB RAM plus 1 GiB swap): everything here idles near 150 MiB.
+name: stepsolve
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: stepsolve
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing}
+      POSTGRES_DB: stepsolve
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=20"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stepsolve -d stepsolve"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 192m
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "48mb"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 64m
+    logging: *logging
+
+  api:
+    image: ${API_IMAGE:?missing}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://stepsolve:${POSTGRES_PASSWORD}@postgres:5432/stepsolve
+      REDIS_URL: redis://redis:6379/0
+      ORIGIN_SECRET: ${ORIGIN_SECRET:?missing}
+    # CloudFront talks plain HTTP to port 80; the security group admits only CloudFront.
+    ports:
+      - "80:8000"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    mem_limit: 192m
+    logging: *logging
+
+  worker:
+    image: ${WORKER_IMAGE:?missing}
+    restart: unless-stopped
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      POOL_SIZE: "2"
+      SANDBOX_MEMORY_MB: "256"
+      SANDBOX_ADDRESS_SPACE_MB: "1024"
+    # Same sandbox setup as compose.yaml: see stepsolve_sandbox.delegate.
+    cgroup: private
+    cap_drop: [ALL]
+    cap_add: [SYS_ADMIN, SETUID, SETGID, CHOWN]
+    mem_limit: 640m
+    pids_limit: 64
+    depends_on:
+      redis: { condition: service_healthy }
+    logging: *logging
+
+volumes:
+  pgdata:

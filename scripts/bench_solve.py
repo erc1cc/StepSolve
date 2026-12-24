@@ -4,6 +4,7 @@ request is a cache miss). Usage: uv run python scripts/bench_solve.py [base_url]
 from __future__ import annotations
 
 import json
+import os
 import statistics
 import sys
 import time
@@ -15,6 +16,9 @@ TARGET_P50_MS = 2000  # DESIGN.md: typed, cache miss -> method list < 2 s p50
 
 def main() -> int:
     base = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8000"
+    # For a stack that wants the CloudFront header (deploy/compose.prod.yaml run locally).
+    secret = os.environ.get("ORIGIN_SECRET", "")
+    extra_headers = {"x-origin-verify": secret} if secret else {}
     if not base.startswith(("http://", "https://")):
         raise SystemExit("base URL must be http(s)")
     cases = json.loads((Path(__file__).parents[1] / "golden" / "typed.json").read_text())["cases"]
@@ -24,7 +28,7 @@ def main() -> int:
         req = urllib.request.Request(  # noqa: S310 - scheme checked above
             f"{base}/api/solve",
             data=json.dumps({"latex": case["input"]}).encode(),
-            headers={"content-type": "application/json"},
+            headers={"content-type": "application/json", **extra_headers},
         )
         t0 = time.perf_counter()
         try:
