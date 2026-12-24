@@ -1,0 +1,95 @@
+# StepSolve: design
+
+This design was agreed on 2026-12-21. It is the source of truth for what gets built. Change it here first, then build.
+
+## What it is
+
+StepSolve is a desktop web app. A student enters a single-variable calculus or intro linear algebra problem by **typing, photo/screenshot, or voice**, then confirms it. StepSolve offers **2–4 techniques, each checked step by step by SymPy**. The student picks one and walks through it.
+
+## Input
+
+| Path | How |
+|---|---|
+| Typed | MathLive editor (live LaTeX like Desmos), with a palette for ∫, limits and matrices |
+| Photo / screenshot | Self-hosted open-source image-to-LaTeX OCR on Lambda; LLM vision fallback at low confidence |
+| Phone photo | Cleaned up first (HEIC, EXIF rotation, downscale, deskew, glare). QR handoff opens one camera-only phone page; the photo shows up on the desktop over a live connection |
+| Voice | AWS Transcribe → LLM → LaTeX |
+
+Every path ends on an **editable confirm screen** in the same MathLive editor. Nothing is solved until the student confirms.
+
+## Solving: "propose, then prove"
+
+1. **Parse and canonicalize** with our own parser into an expression tree, then a normal form (sort commutative terms, rename variables, fold constants). The hash of that form is the cache key.
+2. **Propose** methods: rules on the tree, plus RAG examples and LLM suggestions.
+3. **Prove**: SymPy checks every step of every method. Methods that fail never reach the student. At least one method always comes from SymPy alone, so the app keeps working when the LLM is down or over its spend cap.
+
+RAG corpus: OpenStax Calculus Vol 1–2 (CC BY) and Hefferon *Linear Algebra* (CC BY-SA). Every excerpt carries its source and licence for citations.
+
+UI: method cards (technique, when to use it, step count, verified badge) → step-by-step KaTeX walkthrough, with a "why?" note on each step citing its source. A compare view comes in a later phase.
+
+## Headline engineering
+
+- **Distributed systems**: an SQS job queue with job state in DynamoDB. Idempotency keys (conditional writes), retries, dead-letter queue, backpressure. A Terraform "demo fleet" of Fargate workers on the same queue for load-test demos.
+- **Operating systems**: a sandboxed SymPy process pool. Preforked workers, rlimits and cgroups for CPU, memory and time, seccomp, kill-and-replace on overrun, recycling after N jobs.
+- **Data engineering**: (1) corpus ingestion → technique tags → embeddings → pgvector; (2) usage events → S3 Parquet → nightly rollup.
+- **DSA**: our own parser and canonicalizer (own HNSW index is a stretch goal).
+
+## Security rules
+
+- User text is **never `eval`'d**. No `sympify` on raw strings; everything goes through our parser.
+- LLM output is untrusted. It must be validated JSON, and SymPy checks its steps.
+- Uploads are capped and re-encoded (images ≤ 5 MB, audio ≤ 30 s). Redis enforces rate limits per IP and per user.
+
+## Data stores
+
+| Store | Job |
+|---|---|
+| Postgres + pgvector | System of record: problems, verified solutions, methods, users and history, LLM spend; RAG embeddings |
+| Redis | Solution cache (canonical hash), rate limits |
+| DynamoDB | Job state and idempotency keys, with TTL |
+| S3 | Uploads, Postgres backups, analytics Parquet |
+
+## Infrastructure: AWS us-west-2, ≤ $10/month, no Kubernetes
+
+- One small t4g EC2 instance running Docker Compose: API (FastAPI), worker, Postgres + pgvector, Redis. Nightly `pg_dump` to S3.
+- Pay-per-use: SQS, DynamoDB, S3, Lambda for OCR, Transcribe, CloudFront for the frontend. Route 53 with a real domain.
+- LLM: a Bedrock model, with a **$5/month spend cap enforced in the app** (cache-only plus SymPy-only once it's hit).
+- AWS Budgets alarms at $8 and $12.
+- Terraform for everything, plus GitHub Actions CI/CD.
+- Observability: JSON logs and a few metrics in CloudWatch (free tier), and a public `/status` page with live p50/p95 latency, cache hit rate, queue depth and verified-method rate. Prometheus and Grafana run in local Compose only.
+
+## Stack
+
+Python 3.13 + FastAPI for the API, worker and pipelines (uv workspace). TypeScript + React (Vite) for the frontend.
+
+## "Fast" targets
+
+| Case | Target |
+|---|---|
+| Cache hit | methods in < 150 ms p95 |
+| Typed, cache miss | method list < 2 s p50; first step < 1 s after a pick |
+| Photo / voice | confirm screen < 3 s p50 |
+
+## Tests
+
+- Hypothesis property tests on the canonicalizer: equivalent forms must hash the same, and different problems must not collide.
+- **Golden set of about 150 problems: 60 typed, 50 image, 40 audio.** It includes about 20 handwriting photos and about 15 voice recordings from the owner; everything else is generated. Each case is scored on **read correctly** (canonical hash matches) and **solved** (expected methods verify).
+- Sandbox abuse tests: loops, memory hogs, fork bombs, huge exponents.
+- Queue fault tests: a duplicate delivery runs once, a killed worker's job is retried, a poison job goes to the DLQ.
+- Playwright end-to-end tests with fake OCR and a fake LLM. k6 load tests run on demand.
+
+## Phases
+
+Each phase is one branch and one PR, with passing tests and a "what to try" note.
+
+1. Repo, tools, Compose skeleton, CI
+2. Parser and canonicalizer
+3. SymPy-only methods for typed input, in the sandboxed pool
+4. First AWS deploy (Terraform, EC2, CloudFront, CI/CD)
+5. Job queue (SQS), DynamoDB job state, Redis cache
+6. Frontend: MathLive input, method cards, walkthrough
+7. Corpus ingestion, RAG, LLM-proposed methods (Bedrock)
+8. Photo OCR (Lambda), phone photo cleanup, QR handoff, voice (Transcribe)
+9. Analytics pipeline
+10. `/status`, k6 runs, Fargate demo fleet
+11. Compare view; stretch goals (own HNSW, hints mode)
