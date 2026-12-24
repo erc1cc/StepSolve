@@ -270,5 +270,12 @@ class _Lexer:
                 self.word_run(word, word_start)
             else:
                 raise self.fail(f"can't read \\{name}{{{word}}}", start, self.i)
+        elif name in ("iint", "iiint", "oint"):
+            raise self.fail(
+                f"write \\{name} as separate integrals with bounds, "
+                r"like \int_0^1\int_0^x f\,dy\,dx",
+                start,
+                end,
+            )
         else:
             raise self.fail(f"unknown command \\{name}", start, end)

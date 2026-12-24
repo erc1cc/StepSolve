@@ -5,15 +5,34 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY packages/core/pyproject.toml packages/core/
+COPY packages/sandbox/pyproject.toml packages/sandbox/
 COPY services/api/pyproject.toml services/api/
 COPY services/worker/pyproject.toml services/worker/
 RUN uv sync --frozen --no-dev --package stepsolve-worker --no-install-workspace
+COPY packages/core packages/core
+COPY packages/sandbox packages/sandbox
 COPY services/worker services/worker
 RUN uv sync --frozen --no-dev --package stepsolve-worker --no-editable
 
-FROM python:3.13-slim
+# The image that runs. It starts as root only so the delegate can set up per-worker
+# cgroups; it then drops to "app" (uid 10001) for good before running any Python of ours.
+FROM python:3.13-slim AS runtime
 RUN useradd --system --uid 10001 app
 COPY --from=build /app/.venv /app/.venv
-ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1
-USER app
+ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ENTRYPOINT ["python", "-m", "stepsolve_sandbox.delegate"]
 CMD ["python", "-m", "stepsolve_worker.main"]
+
+# make sandbox-test: the abuse tests in this same environment, with nothing skipped.
+FROM python:3.13-slim AS test
+COPY --from=ghcr.io/astral-sh/uv:0.14 /uv /usr/local/bin/uv
+ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never PYTHONDONTWRITEBYTECODE=1
+RUN useradd --system --uid 10001 app
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+COPY packages packages
+COPY services services
+RUN uv sync --frozen --all-packages
+ENV PATH=/app/.venv/bin:$PATH
+ENTRYPOINT ["python", "-m", "stepsolve_sandbox.delegate"]
+CMD ["pytest", "-q", "-p", "no:cacheprovider", "packages/sandbox", "services/worker"]

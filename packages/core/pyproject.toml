@@ -9,6 +9,7 @@ dependencies = [
 
 [project.scripts]
 stepsolve-parse = "stepsolve_core.cli:main"
+stepsolve-solve = "stepsolve_core.solve_cli:main"
 
 [build-system]
 requires = ["hatchling"]

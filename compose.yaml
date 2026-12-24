@@ -42,8 +42,19 @@ services:
     build:
       context: .
       dockerfile: services/worker/Dockerfile
+      target: runtime
     environment:
       REDIS_URL: redis://redis:6379/0
+      POOL_SIZE: "2"
+    # Per-worker cgroups need the container's own cgroup namespace and CAP_SYS_ADMIN, held
+    # only by the entrypoint while it delegates the subtree (see stepsolve_sandbox.delegate);
+    # it drops every capability before the worker runs. Everything else is dropped up front.
+    cgroup: private
+    cap_drop: [ALL]
+    cap_add: [SYS_ADMIN, SETUID, SETGID, CHOWN]
+    # Limits for the whole container, on top of each worker's own.
+    mem_limit: 1536m
+    pids_limit: 64
     depends_on:
       redis: { condition: service_healthy }
 

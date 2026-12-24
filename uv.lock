@@ -11,6 +11,7 @@ members = [
     "stepsolve",
     "stepsolve-api",
     "stepsolve-core",
+    "stepsolve-sandbox",
     "stepsolve-worker",
 ]
 
@@ -884,6 +885,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "psycopg", extra = ["binary"] },
     { name = "redis" },
+    { name = "stepsolve-core" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -892,6 +894,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "redis", specifier = ">=5.2" },
+    { name = "stepsolve-core", editable = "packages/core" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 
@@ -907,15 +910,26 @@ dependencies = [
 requires-dist = [{ name = "sympy", specifier = ">=1.13" }]
 
 [[package]]
+name = "stepsolve-sandbox"
+version = "0.1.0"
+source = { editable = "packages/sandbox" }
+
+[[package]]
 name = "stepsolve-worker"
 version = "0.1.0"
 source = { editable = "services/worker" }
 dependencies = [
     { name = "redis" },
+    { name = "stepsolve-core" },
+    { name = "stepsolve-sandbox" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "redis", specifier = ">=5.2" }]
+requires-dist = [
+    { name = "redis", specifier = ">=5.2" },
+    { name = "stepsolve-core", editable = "packages/core" },
+    { name = "stepsolve-sandbox", editable = "packages/sandbox" },
+]
 
 [[package]]
 name = "sympy"

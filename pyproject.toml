@@ -8,7 +8,7 @@ requires-python = ">=3.13"
 package = false
 
 [tool.uv.workspace]
-members = ["packages/core", "services/api", "services/worker"]
+members = ["packages/core", "packages/sandbox", "services/api", "services/worker"]
 
 [dependency-groups]
 dev = [
@@ -30,7 +30,7 @@ ignore = ["S101"]
 [tool.mypy]
 python_version = "3.13"
 strict = true
-mypy_path = ["packages/core/src", "services/api/src", "services/worker/src"]
+mypy_path = ["packages/core/src", "packages/sandbox/src", "services/api/src", "services/worker/src"]
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
@@ -42,8 +42,13 @@ module = ["*.tests.*", "tests.*"]
 disallow_untyped_defs = false
 
 [tool.pytest.ini_options]
-testpaths = ["packages/core/tests", "services/api/tests", "services/worker/tests"]
+testpaths = [
+    "packages/core/tests",
+    "packages/sandbox/tests",
+    "services/api/tests",
+    "services/worker/tests",
+]
 addopts = "--import-mode=importlib"
 
 [tool.ruff.lint.isort]
-known-first-party = ["stepsolve_core", "stepsolve_api", "stepsolve_worker"]
+known-first-party = ["stepsolve_core", "stepsolve_sandbox", "stepsolve_api", "stepsolve_worker"]

@@ -92,6 +92,10 @@ def canonicalize(e: Expr) -> Canonical:
 
 def classify(e: Expr) -> str:
     match e:
+        case Integral(Integral(_, _, inner_lo, _), _, lo, _) if (
+            lo is not None and inner_lo is not None
+        ):
+            return "double_integral"
         case Integral(_, _, lo, _):
             return "indefinite_integral" if lo is None else "definite_integral"
         case Derivative():
