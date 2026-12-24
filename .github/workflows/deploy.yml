@@ -1,0 +1,180 @@
+name: Deploy
+
+# After CI passes on main, or by hand (Actions > Deploy > Run workflow), optionally with
+# an older commit to roll back to. AWS access is through OIDC (no stored keys); every
+# value below comes from repository variables that `terraform output github_variables`
+# prints. See DEPLOY.md.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit SHA to deploy (empty: the latest on main)"
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+
+jobs:
+  meta:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - id: pick
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          sha="${INPUT_REF:-${RUN_SHA:-$GITHUB_SHA}}"
+          if ! [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]]; then echo "not a commit SHA: $sha" >&2; exit 1; fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  images:
+    needs: meta
+    runs-on: ubuntu-latest
+    environment: production
+    strategy:
+      matrix:
+        include:
+          - name: api
+            target: ""
+          - name: worker
+            target: runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and push (skipped if this commit's image already exists)
+        env:
+          REPO: stepsolve-${{ matrix.name }}
+          TAG: ${{ needs.meta.outputs.sha }}
+          TARGET: ${{ matrix.target }}
+          REGISTRY: ${{ vars.ECR_REGISTRY }}
+          NAME: ${{ matrix.name }}
+        run: |
+          if aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+            echo "$REPO:$TAG already pushed"; exit 0
+          fi
+          docker buildx build --platform linux/arm64 \
+            -f "services/$NAME/Dockerfile" ${TARGET:+--target "$TARGET"} \
+            --cache-from "type=gha,scope=$NAME" --cache-to "type=gha,mode=max,scope=$NAME" \
+            -t "$REGISTRY/$REPO:$TAG" --push .
+
+  web:
+    needs: meta
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 7
+
+  deploy:
+    needs: [meta, images, web]
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.SITE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Start the new images on the instance
+        env:
+          SHA: ${{ needs.meta.outputs.sha }}
+          OPS_BUCKET: ${{ vars.OPS_BUCKET }}
+          REGISTRY: ${{ vars.ECR_REGISTRY }}
+          INSTANCE_ID: ${{ vars.INSTANCE_ID }}
+        run: |
+          aws s3 cp deploy/ "s3://$OPS_BUCKET/deploy/$SHA/" --recursive --only-show-errors
+          params=$(jq -nc --arg b "$OPS_BUCKET" --arg s "$SHA" --arg r "$REGISTRY" '{commands: [
+            "set -euo pipefail",
+            "aws s3 cp s3://\($b)/deploy/\($s)/ /opt/stepsolve/ --recursive --only-show-errors",
+            "bash /opt/stepsolve/deploy.sh \($s) \($r) \($b)"
+          ], executionTimeout: ["900"]}')
+          id=$(aws ssm send-command --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript --comment "deploy $SHA" \
+            --parameters "$params" --query Command.CommandId --output text)
+          echo "SSM command $id"
+          for _ in $(seq 1 90); do
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed) sleep 10 ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text
+          echo "status: $status"
+          test "$status" = Success
+
+      - name: Publish the web app
+        env:
+          SITE_BUCKET: ${{ vars.SITE_BUCKET }}
+          DISTRIBUTION_ID: ${{ vars.DISTRIBUTION_ID }}
+        run: |
+          # Hashed assets are cached for a year; index.html is always revalidated.
+          aws s3 sync web/dist/assets "s3://$SITE_BUCKET/assets" \
+            --cache-control "public,max-age=31536000,immutable" --only-show-errors
+          aws s3 sync web/dist "s3://$SITE_BUCKET" --exclude "assets/*" \
+            --cache-control "public,max-age=60" --delete --only-show-errors
+          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" \
+            --paths /index.html / --query Invalidation.Id --output text
+
+      - name: Smoke test through CloudFront
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          for i in $(seq 1 30); do
+            curl -sf "$SITE_URL/api/readyz" >/dev/null && break
+            [ "$i" = 30 ] && { echo "API not ready through CloudFront" >&2; exit 1; }
+            sleep 5
+          done
+          curl -sf "$SITE_URL/" | grep -q "<title>StepSolve</title>"
+          answer=$(curl -sf "$SITE_URL/api/solve" -H 'content-type: application/json' \
+            -d '{"latex": "\\int x e^x\\,dx"}' | jq -r .answer)
+          echo "∫ x eˣ dx = $answer"
+          test -n "$answer" && test "$answer" != null
