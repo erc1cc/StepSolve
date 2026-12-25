@@ -8,7 +8,13 @@ requires-python = ">=3.13"
 package = false
 
 [tool.uv.workspace]
-members = ["packages/core", "packages/sandbox", "services/api", "services/worker"]
+members = [
+    "packages/core",
+    "packages/jobs",
+    "packages/sandbox",
+    "services/api",
+    "services/worker",
+]
 
 [dependency-groups]
 dev = [
@@ -17,6 +23,7 @@ dev = [
     "mypy>=1.13",
     "httpx2>=2.18",
     "hypothesis>=6.120",
+    "moto[sqs,dynamodb]>=5.0",
 ]
 
 [tool.ruff]
@@ -30,11 +37,11 @@ ignore = ["S101"]
 [tool.mypy]
 python_version = "3.13"
 strict = true
-mypy_path = ["packages/core/src", "packages/sandbox/src", "services/api/src", "services/worker/src"]
+mypy_path = ["packages/core/src", "packages/jobs/src", "packages/sandbox/src", "services/api/src", "services/worker/src"]
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["sympy", "sympy.*"]
+module = ["sympy", "sympy.*", "boto3", "boto3.*", "botocore", "botocore.*", "moto", "moto.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -44,11 +51,18 @@ disallow_untyped_defs = false
 [tool.pytest.ini_options]
 testpaths = [
     "packages/core/tests",
+    "packages/jobs/tests",
     "packages/sandbox/tests",
     "services/api/tests",
     "services/worker/tests",
 ]
 addopts = "--import-mode=importlib"
+filterwarnings = [
+    # On macOS, loading the Postgres driver (libpq) starts a native thread, so forking the
+    # sandbox in the test process warns. The worker runs on Linux, where its supervisor
+    # has exactly one thread (checked in the container: /proc/<pid>/task).
+    "ignore:This process .* is multi-threaded, use of fork:DeprecationWarning",
+]
 
 [tool.ruff.lint.isort]
-known-first-party = ["stepsolve_core", "stepsolve_sandbox", "stepsolve_api", "stepsolve_worker"]
+known-first-party = ["stepsolve_core", "stepsolve_jobs", "stepsolve_sandbox", "stepsolve_api", "stepsolve_worker"]

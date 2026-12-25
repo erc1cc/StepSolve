@@ -13,6 +13,7 @@ web/dist/
 *.tfstate
 *.tfstate.*
 .terraform/
+.terraform-check/
 *.tsbuildinfo
 
 # Terraform inputs with personal values

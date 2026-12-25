@@ -5,11 +5,13 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY packages/core/pyproject.toml packages/core/
+COPY packages/jobs/pyproject.toml packages/jobs/
 COPY packages/sandbox/pyproject.toml packages/sandbox/
 COPY services/api/pyproject.toml services/api/
 COPY services/worker/pyproject.toml services/worker/
 RUN uv sync --frozen --no-dev --package stepsolve-worker --no-install-workspace
 COPY packages/core packages/core
+COPY packages/jobs packages/jobs
 COPY packages/sandbox packages/sandbox
 COPY services/worker services/worker
 RUN uv sync --frozen --no-dev --package stepsolve-worker --no-editable

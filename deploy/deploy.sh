@@ -33,6 +33,7 @@ API_IMAGE=$REGISTRY/stepsolve-api:$TAG
 WORKER_IMAGE=$REGISTRY/stepsolve-worker:$TAG
 POSTGRES_PASSWORD=$(param /stepsolve/postgres_password)
 ORIGIN_SECRET=$ORIGIN_SECRET
+AWS_REGION=$REGION
 EOF
 mv .env.new .env
 

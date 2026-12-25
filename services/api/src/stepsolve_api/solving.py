@@ -1,54 +1,146 @@
-"""POST /api/solve: parse here (fast, and errors point at the exact characters), then
-hand the job to a sandboxed worker and wait for its answer.
+"""Turning a parsed problem into an answer: cache, then the job queue.
 
-``Solver`` is the seam: production uses ``RedisSolver``; tests pass a fake.
+``Jobs`` is the seam: production uses ``JobService`` (Redis and Postgres cache, DynamoDB
+job state, SQS queue); tests pass a fake.
 """
 
 from __future__ import annotations
 
-import json
-import uuid
+import logging
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from stepsolve_core.jobs import MAX_QUEUE, QUEUE, reply_key
+from stepsolve_jobs.cache import SolutionCache
+from stepsolve_jobs.config import Settings, client
+from stepsolve_jobs.contract import Answer, Job, State
+from stepsolve_jobs.db import Database
+from stepsolve_jobs.queue import JobQueue
+from stepsolve_jobs.store import JobStore
 
-SOLVE_TIMEOUT_S = 20  # longer than the sandbox's own wall-clock limit
+log = logging.getLogger("stepsolve.api")
+
+MAX_QUEUE = 50  # backpressure: past this many jobs in the queue, new ones are refused
+INLINE_WAIT_S = 2.0  # how long POST /api/solve waits before answering "still working"
+POLL_S = 0.02
 
 
 class Busy(Exception):
     """Too many jobs waiting: tell the client to retry rather than queue forever."""
 
 
-class NoAnswer(Exception):
-    """No worker answered in time."""
+class Unavailable(Exception):
+    """The queue or the job table can't be reached."""
+
+
+class NotFound(Exception):
+    """No such job (never created, or older than a day)."""
 
 
 @dataclass(frozen=True)
-class Outcome:
-    ok: bool
-    value: dict[str, Any] | None
-    error: str | None
-    worker_ms: float
+class Progress:
+    """Where a job stands. ``answer`` is set once it has finished."""
+
+    job_id: str
+    answer: Answer | None
+    source: str  # redis | postgres | dynamodb | solved | queued | running | lost
 
 
-class Solver(Protocol):
-    def __call__(self, latex: str) -> Outcome: ...
+class Jobs(Protocol):
+    def submit(self, job: Job) -> Progress: ...
+    def status(self, job_id: str) -> Progress: ...
 
 
-class RedisSolver:
-    def __init__(self, client: Any, timeout_s: float = SOLVE_TIMEOUT_S) -> None:
-        self.client = client
-        self.timeout_s = timeout_s
+class JobService:
+    def __init__(
+        self,
+        cache: SolutionCache,
+        store: JobStore,
+        queue: JobQueue,
+        wait_s: float = INLINE_WAIT_S,
+        max_queue: int = MAX_QUEUE,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.cache = cache
+        self.store = store
+        self.queue = queue
+        self.wait_s = wait_s
+        self.max_queue = max_queue
+        self.sleep = sleep
 
-    def __call__(self, latex: str) -> Outcome:
-        if self.client.llen(QUEUE) >= MAX_QUEUE:
+    def submit(self, job: Job) -> Progress:
+        hit = self.cache.get(job.id)
+        if hit is not None:
+            return Progress(job.id, hit[0], hit[1])
+        if self.queue.depth() >= self.max_queue:
             raise Busy
-        job_id = uuid.uuid4().hex
-        reply = reply_key(job_id)
-        self.client.rpush(QUEUE, json.dumps({"id": job_id, "latex": latex, "reply": reply}))
-        item = self.client.blpop([reply], timeout=self.timeout_s)
-        if item is None:
-            raise NoAnswer
-        body = json.loads(item[1])
-        return Outcome(bool(body["ok"]), body.get("value"), body.get("error"), float(body["ms"]))
+        if self.store.create(job):
+            try:
+                self.queue.send(job.encode())
+            except Exception:
+                self.store.abandon(job.id)
+                raise
+        else:
+            record = self.store.get(job.id)
+            if record is not None and record.answer is not None:
+                self.cache.remember(job.id, record.answer)
+                return Progress(job.id, record.answer, "dynamodb")
+            # Another request created it moments ago: wait for the same answer.
+        return self._wait(job.id)
+
+    def _wait(self, job_id: str) -> Progress:
+        deadline = time.monotonic() + self.wait_s
+        while True:
+            answer = self.cache.peek(job_id)
+            if answer is not None:
+                return Progress(job_id, answer, "solved")
+            if time.monotonic() >= deadline:
+                return Progress(job_id, None, State.QUEUED)
+            self.sleep(POLL_S)
+
+    def status(self, job_id: str) -> Progress:
+        answer = self.cache.peek(job_id)
+        if answer is not None:
+            return Progress(job_id, answer, "redis")
+        record = self.store.get(job_id)
+        if record is None:
+            raise NotFound
+        if record.answer is not None:
+            self.cache.remember(job_id, record.answer)
+            return Progress(job_id, record.answer, "dynamodb")
+        if self.store.stale(record):
+            return Progress(job_id, None, "lost")
+        return Progress(job_id, None, record.state)
+
+
+class LazyJobs:
+    """Builds the real JobService on first use, so the API starts (and reports itself
+    not ready) even while the queue or table can't be reached yet."""
+
+    def __init__(self, factory: Callable[[], Jobs]) -> None:
+        self.factory = factory
+        self._jobs: Jobs | None = None
+
+    def get(self) -> Jobs:
+        if self._jobs is None:
+            try:
+                self._jobs = self.factory()
+            except Exception as exc:
+                log.warning("job service unavailable: %s", exc)
+                raise Unavailable from exc
+        return self._jobs
+
+    def submit(self, job: Job) -> Progress:
+        return self.get().submit(job)
+
+    def status(self, job_id: str) -> Progress:
+        return self.get().status(job_id)
+
+
+def job_service(redis_client: Any, db: Database | None, settings: Settings) -> JobService:
+    return JobService(
+        SolutionCache(redis_client, db),
+        JobStore(client("dynamodb"), settings.table_name, settings.stale_s),
+        JobQueue(client("sqs"), settings.queue_name),
+    )

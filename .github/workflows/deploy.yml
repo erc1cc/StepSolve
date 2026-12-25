@@ -174,7 +174,16 @@ jobs:
             sleep 5
           done
           curl -sf "$SITE_URL/" | grep -q "<title>StepSolve</title>"
-          answer=$(curl -sf "$SITE_URL/api/solve" -H 'content-type: application/json' \
-            -d '{"latex": "\\int x e^x\\,dx"}' | jq -r .answer)
-          echo "∫ x eˣ dx = $answer"
+          # readyz above already proved the queue and the jobs table answer (instance role
+          # and metadata hop limit). Now a solve end to end, polling if it was queued.
+          body=$(curl -sf "$SITE_URL/api/solve" -H 'content-type: application/json' \
+            -d '{"latex": "\\int x e^x\\,dx"}')
+          for _ in $(seq 1 60); do
+            poll=$(jq -r '.poll // empty' <<<"$body")
+            [ -z "$poll" ] && break
+            sleep 1
+            body=$(curl -sf "$SITE_URL$poll")
+          done
+          answer=$(jq -r .answer <<<"$body")
+          echo "∫ x eˣ dx = $answer (from $(jq -r .cache <<<"$body"))"
           test -n "$answer" && test "$answer" != null

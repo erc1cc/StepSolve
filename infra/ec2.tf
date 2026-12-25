@@ -80,6 +80,33 @@ resource "aws_iam_role_policy" "instance" {
         Action   = "s3:PutObject"
         Resource = "${aws_s3_bucket.ops.arn}/backups/*"
       },
+      {
+        # The API sends jobs and checks the queue's depth; the worker receives, retries
+        # and deletes them. Only this queue: the dead-letter queue is left to people.
+        Sid    = "SolveQueue"
+        Effect = "Allow"
+        Action = [
+          "sqs:GetQueueUrl",
+          "sqs:GetQueueAttributes",
+          "sqs:SendMessage",
+          "sqs:ReceiveMessage",
+          "sqs:DeleteMessage",
+          "sqs:ChangeMessageVisibility",
+        ]
+        Resource = aws_sqs_queue.jobs.arn
+      },
+      {
+        Sid    = "JobState"
+        Effect = "Allow"
+        Action = [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem",
+          "dynamodb:DeleteItem",
+          "dynamodb:DescribeTable",
+        ]
+        Resource = aws_dynamodb_table.jobs.arn
+      },
     ]
   })
 }
@@ -116,8 +143,11 @@ resource "aws_instance" "app" {
   }
 
   metadata_options {
-    http_tokens                 = "required" # IMDSv2 only
-    http_put_response_hop_limit = 1          # containers can't reach instance credentials
+    http_tokens = "required" # IMDSv2 only
+    # 2 lets the app's containers (one hop further, behind Docker's bridge) get the
+    # instance role's credentials for SQS and DynamoDB. The solver itself still can't:
+    # its sandbox forbids opening sockets (stepsolve_sandbox.seccomp).
+    http_put_response_hop_limit = 2
   }
 
   credit_specification {

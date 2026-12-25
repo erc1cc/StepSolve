@@ -1,5 +1,14 @@
-# Local stack. Production runs this same file on one small EC2 instance (phase 4).
+# Local stack. Production runs deploy/compose.prod.yaml on one small EC2 instance, with
+# real SQS and DynamoDB in place of the two stand-ins here.
 name: stepsolve
+
+# Point boto3 at the stand-ins. The credentials are placeholders they ignore.
+x-local-aws: &local-aws
+  AWS_ENDPOINT_URL_SQS: http://elasticmq:9324
+  AWS_ENDPOINT_URL_DYNAMODB: http://dynamodb:8000
+  AWS_ACCESS_KEY_ID: local
+  AWS_SECRET_ACCESS_KEY: local
+  AWS_DEFAULT_REGION: us-east-2
 
 services:
   postgres:
@@ -10,6 +19,8 @@ services:
       POSTGRES_DB: stepsolve
     volumes:
       - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5433:5432" # for make queue-test; 5433 to stay clear of a local Postgres
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U stepsolve -d stepsolve"]
       interval: 2s
@@ -25,18 +36,45 @@ services:
       timeout: 2s
       retries: 30
 
+  # Stand-in for SQS (same API, dead-letter queues included).
+  elasticmq:
+    image: softwaremill/elasticmq-native:1.6.14
+    ports:
+      - "127.0.0.1:9324:9324"
+
+  # Stand-in for DynamoDB, in memory: job state is gone after `make down`, as it would
+  # expire in a day anyway.
+  dynamodb:
+    image: amazon/dynamodb-local:2.6.1
+    command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+    ports:
+      - "127.0.0.1:8001:8000"
+
+  # Creates the queue, its dead-letter queue and the jobs table, then exits. In AWS,
+  # Terraform does this (infra/queue.tf).
+  queues:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    command: ["python", "-m", "stepsolve_jobs.local"]
+    environment: *local-aws
+    depends_on: [elasticmq, dynamodb]
+
   api:
     build:
       context: .
       dockerfile: services/api/Dockerfile
     environment:
+      <<: *local-aws
       DATABASE_URL: postgresql://stepsolve:stepsolve@postgres:5432/stepsolve
       REDIS_URL: redis://redis:6379/0
+      RATE_LIMIT_SOLVE: "2000" # make bench sends ~180 solves a minute; production keeps 30
     ports:
       - "8000:8000"
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+      queues: { condition: service_completed_successfully }
 
   worker:
     build:
@@ -44,6 +82,8 @@ services:
       dockerfile: services/worker/Dockerfile
       target: runtime
     environment:
+      <<: *local-aws
+      DATABASE_URL: postgresql://stepsolve:stepsolve@postgres:5432/stepsolve
       REDIS_URL: redis://redis:6379/0
       POOL_SIZE: "2"
     # Per-worker cgroups need the container's own cgroup namespace and CAP_SYS_ADMIN, held
@@ -56,7 +96,9 @@ services:
     mem_limit: 1536m
     pids_limit: 64
     depends_on:
+      postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+      queues: { condition: service_completed_successfully }
 
 volumes:
   pgdata:

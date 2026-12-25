@@ -1,19 +1,46 @@
-"""The solve-job contract between the API and the workers.
+"""What identifies a solve job: the problem as the student wrote it, and the solver's code.
 
-Phase 3 carries it over Redis: the API pushes a job onto ``QUEUE`` and waits on the
-job's own reply list; a worker pops the job, solves it in the sandboxed pool and pushes
-the result to that reply list. Phase 5 moves the same job onto SQS with its state in
-DynamoDB; the job and result shapes stay the same.
+The canonical hash (``Canonical.hash``) renames variables, so ``d/dx x^2`` and
+``d/dt t^2`` share it. That is right for spotting the same problem, but a cached
+solution must keep the student's own letters: its steps are written in them. So the
+cache key is the *normalized* tree (terms sorted, constants folded) with the original
+names, plus a fingerprint of the solver code. Any change to the parser, the solver or
+SymPy gives a new fingerprint, which makes every old cache entry unreachable: nothing
+has to be flushed by hand.
 """
 
 from __future__ import annotations
 
-QUEUE = "solve:jobs"
-REPLY_PREFIX = "solve:reply:"
-REPLY_TTL_S = 60
-MAX_QUEUE = 50  # backpressure: the API refuses new jobs past this many waiting
+import hashlib
+from functools import cache
+from importlib import metadata
+from pathlib import Path
+
+from stepsolve_core.canonical import CANON_VERSION, normalize, serialize
+from stepsolve_core.tree import Expr
+
 SANDBOX_STATUS_PREFIX = "worker:sandbox:"
 
+# Libraries whose upgrades can change a solution.
+SOLVER_LIBRARIES = ("sympy", "mpmath")
 
-def reply_key(job_id: str) -> str:
-    return f"{REPLY_PREFIX}{job_id}"
+
+@cache
+def solver_fingerprint() -> str:
+    """A short hash of every source file of this package and the solver libraries'
+    versions. The API and the workers are built from the same commit, so they agree."""
+    root = Path(__file__).parent
+    h = hashlib.sha256(f"canon-v{CANON_VERSION}".encode())
+    for path in sorted(root.rglob("*.py")):
+        h.update(path.relative_to(root).as_posix().encode() + b"\0")
+        h.update(path.read_bytes() + b"\0")
+    for lib in SOLVER_LIBRARIES:
+        h.update(f"{lib}=={metadata.version(lib)}\0".encode())
+    return h.hexdigest()[:16]
+
+
+def solution_key(tree: Expr, fingerprint: str | None = None) -> str:
+    """The cache key and job id for solving ``tree``: 64 hex characters."""
+    fp = fingerprint if fingerprint is not None else solver_fingerprint()
+    form = serialize(normalize(tree))
+    return hashlib.sha256(f"stepsolve-solution|{fp}|{form}".encode()).hexdigest()

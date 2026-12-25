@@ -1,4 +1,4 @@
-.PHONY: setup check test lint web-check web up down smoke sandbox-test infra-check
+.PHONY: setup check test lint web-check web up down smoke sandbox-test infra-check queue-test bench
 
 setup:            ## Install Python and web dependencies
 	uv sync --all-packages
@@ -30,6 +30,14 @@ down:
 smoke: up         ## Start the stack, wait until ready, then solve a problem through it
 	scripts/smoke.sh
 
+queue-test: up     ## Queue fault tests against the local stand-ins (ElasticMQ, DynamoDB Local) and Postgres
+	JOBS_TEST_SQS=http://localhost:9324 JOBS_TEST_DYNAMODB=http://localhost:8001 \
+	TEST_DATABASE_URL=postgresql://stepsolve:stepsolve@localhost:5433/stepsolve \
+		uv run pytest -q packages/jobs services/worker/tests/test_worker.py services/api/tests/test_job_service.py
+
+bench: up         ## Time every golden problem through the stack, then again from the cache
+	uv run python scripts/bench_solve.py
+
 sandbox-test:     ## Abuse tests inside the worker image: seccomp, rlimits and cgroups all on
 	@docker info >/dev/null 2>&1 || { echo "Docker isn't running. Start OrbStack (open -a OrbStack) or Docker Desktop, then retry." >&2; exit 1; }
 	docker build -q --target test -t stepsolve-sandbox-test -f services/worker/Dockerfile .
@@ -37,10 +45,14 @@ sandbox-test:     ## Abuse tests inside the worker image: seccomp, rlimits and c
 		--cap-add=SYS_ADMIN --cap-add=SETUID --cap-add=SETGID --cap-add=CHOWN \
 		stepsolve-sandbox-test
 
+# Its own data directory, so it never reads (or needs credentials for) the real backend
+# that `terraform init -backend-config=backend.hcl` set up in infra/.terraform.
+CHECK_DIR := $(CURDIR)/.terraform-check
+
 infra-check:      ## Terraform fmt + validate (no AWS calls, no state)
 	terraform -chdir=infra fmt -check -recursive
-	terraform -chdir=infra init -backend=false -input=false >/dev/null
-	terraform -chdir=infra validate
-	terraform -chdir=infra/bootstrap init -backend=false -input=false >/dev/null
-	terraform -chdir=infra/bootstrap validate
+	TF_DATA_DIR=$(CHECK_DIR)/infra terraform -chdir=infra init -backend=false -input=false >/dev/null
+	TF_DATA_DIR=$(CHECK_DIR)/infra terraform -chdir=infra validate
+	TF_DATA_DIR=$(CHECK_DIR)/bootstrap terraform -chdir=infra/bootstrap init -backend=false -input=false >/dev/null
+	TF_DATA_DIR=$(CHECK_DIR)/bootstrap terraform -chdir=infra/bootstrap validate
 	bash -n deploy/deploy.sh deploy/backup.sh infra/user_data.sh

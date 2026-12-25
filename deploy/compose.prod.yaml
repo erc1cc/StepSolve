@@ -7,6 +7,14 @@ x-logging: &logging
   driver: json-file
   options: { max-size: "10m", max-file: "3" }
 
+# SQS and DynamoDB are the real services (infra/queue.tf). Credentials come from the
+# instance role through the metadata service, which is why that service's hop limit is
+# 2 (infra/ec2.tf): one hop for the instance, one for Docker's bridge network.
+x-aws: &aws
+  AWS_DEFAULT_REGION: ${AWS_REGION:?missing}
+  QUEUE_NAME: stepsolve-jobs
+  JOBS_TABLE: stepsolve-jobs
+
 services:
   postgres:
     image: pgvector/pgvector:pg17
@@ -29,7 +37,13 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "48mb"]
+    # Every key has a TTL (cached answers, heartbeats, rate-limit windows), so at the
+    # memory cap Redis drops the least recently used of them.
+    command:
+      [
+        "redis-server", "--save", "", "--appendonly", "no",
+        "--maxmemory", "48mb", "--maxmemory-policy", "volatile-lru",
+      ]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -42,6 +56,7 @@ services:
     image: ${API_IMAGE:?missing}
     restart: unless-stopped
     environment:
+      <<: *aws
       DATABASE_URL: postgresql://stepsolve:${POSTGRES_PASSWORD}@postgres:5432/stepsolve
       REDIS_URL: redis://redis:6379/0
       ORIGIN_SECRET: ${ORIGIN_SECRET:?missing}
@@ -58,6 +73,8 @@ services:
     image: ${WORKER_IMAGE:?missing}
     restart: unless-stopped
     environment:
+      <<: *aws
+      DATABASE_URL: postgresql://stepsolve:${POSTGRES_PASSWORD}@postgres:5432/stepsolve
       REDIS_URL: redis://redis:6379/0
       POOL_SIZE: "2"
       SANDBOX_MEMORY_MB: "256"
@@ -69,6 +86,7 @@ services:
     mem_limit: 640m
     pids_limit: 64
     depends_on:
+      postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     logging: *logging
 

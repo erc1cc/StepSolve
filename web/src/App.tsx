@@ -166,13 +166,14 @@ function Failure({ error, input }: { error: SolveError; input: string }) {
 function Result({ value, picked, onPick }: { value: Solution; picked: number; onPick: (i: number) => void }) {
   const method: Method | undefined = value.methods[picked];
   const ms = value.timings_ms.total;
+  const cached = value.cache !== undefined && value.cache !== "solved";
   return (
     <section className="result">
       <div className="summary">
         <div>
           <p className="eyebrow">
             <b>{kindLabel(value.kind)}</b>
-            {ms !== undefined && <> · solved in {Math.round(ms)} ms</>}
+            {cached ? <> · from cache</> : ms !== undefined && <> · solved in {Math.round(ms)} ms</>}
           </p>
           <Tex latex={value.problem} display />
         </div>

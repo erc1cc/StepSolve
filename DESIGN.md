@@ -19,7 +19,7 @@ Every path ends on an **editable confirm screen** in the same MathLive editor. N
 
 ## Solving: "propose, then prove"
 
-1. **Parse and canonicalize** with our own parser into an expression tree, then a normal form (sort commutative terms, rename variables, fold constants). The hash of that form is the cache key.
+1. **Parse and canonicalize** with our own parser into an expression tree, then a normal form (sort commutative terms, rename variables, fold constants). The hash of that form identifies the problem. The solution cache key is the normal form *without* renaming, plus a fingerprint of the solver code: a cached solution's steps are written in the student's own letters, and a solver change must never serve an old answer. (Changed in phase 5.)
 2. **Propose** methods: rules on the tree, plus RAG examples and LLM suggestions.
 3. **Prove**: SymPy checks every step of every method. Methods that fail never reach the student. At least one method always comes from SymPy alone, so the app keeps working when the LLM is down or over its spend cap.
 

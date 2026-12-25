@@ -15,7 +15,8 @@ def test_healthz_never_touches_dependencies() -> None:
     client = TestClient(create_app({"postgres": boom}))
     resp = client.get("/api/healthz")
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ok"}
+    body = resp.json()
+    assert body["status"] == "ok" and len(body["solver"]) == 16
 
 
 def test_readyz_all_ok() -> None:

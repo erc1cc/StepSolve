@@ -10,6 +10,10 @@ Plan on about an hour the first time. Most of that is creating the AWS account a
 browser ──HTTPS──> CloudFront ─┬─ /*      ─> S3 bucket (the web app, private)
                                └─ /api/*  ─> EC2 t4g.micro :80 (Docker Compose:
                                              API, sandboxed worker, Postgres, Redis)
+                                                 │            ▲
+                                    API ─> SQS stepsolve-jobs ─> worker
+                                           (dead letters ─> stepsolve-jobs-dlq ─> email)
+                                    job state ─> DynamoDB stepsolve-jobs
 GitHub Actions ──OIDC──> ECR (images), S3, SSM Run Command (deploys)
 ```
 
@@ -37,6 +41,7 @@ GitHub Actions ──OIDC──> ECR (images), S3, SSM Run Command (deploys)
 | Public IPv4 address (Elastic IP) | $3.65 | $3.65 |
 | 12 GiB gp3 disk | ~$0.96 | ~$0.96 |
 | ECR, S3, SSM, CloudFront at portfolio traffic | ~$0.20 | ~$0.20 |
+| SQS, DynamoDB, CloudWatch alarm, SNS email (phase 5) | < $0.10 | < $0.10 |
 | **Total** | **≈ $7** | **≈ $11** |
 
 **Why Spot is the default.** It costs about a third of on-demand. If AWS needs the capacity back, the server stops and starts again later, keeping its disk and address. The site is down in between, which is fine for a portfolio. To switch, set `use_spot = false` in `terraform.tfvars` and run `terraform apply` again (it replaces the instance).
@@ -148,6 +153,51 @@ Under **Actions → Deploy → Run workflow**, keep the defaults and run it. It 
 
 Then open `terraform output site_url`. After this, every push to `main` that passes CI deploys by itself.
 
+## Phase 5: the job queue
+
+Phase 5 moves solve jobs onto SQS, with their state in DynamoDB, and caches answers in Redis and Postgres. Terraform adds:
+
+- **Queues:** `stepsolve-jobs` and its dead-letter queue `stepsolve-jobs-dlq`
+- **Table:** `stepsolve-jobs`, whose items delete themselves after a day
+- **Alerts:** an SNS email topic, and an alarm for anything that lands in the dead-letter queue
+- **Permissions:** for the instance role to use just that queue and table
+- **One in-place change to the server:** the metadata hop limit goes from 1 to 2, so the app's containers can get the instance role's credentials. The solver can't use them: its sandbox blocks opening any network connection.
+
+The app finds the queue and table by name, so there are no new GitHub variables.
+
+**Order matters.** The new code needs the queue and the table to exist, so they go in first:
+
+1. Push the `phase-5-queue` branch, open a PR, and wait for CI to pass.
+2. From that branch, create the queue and table:
+   ```sh
+   cd path/to/stepsolve/infra
+   terraform plan
+   ```
+   Expect 7 to add, 2 to change and 0 to destroy (if phase 4 is already applied; otherwise you'll see the whole stack). The 2 changes are `aws_instance.app` (the hop limit, updated in place) and `aws_iam_role_policy.instance` (the new permissions). If the plan says anything will be **destroyed** or **replaced**, stop and don't apply.
+   ```sh
+   terraform apply
+   ```
+   The live site keeps working during this: the code running there doesn't use the queue yet.
+3. **Confirm the SNS email.** AWS sends "AWS Notification - Subscription Confirmation" to `alert_email`. Click the link, or the dead-letter alarm can't email you.
+4. Merge the PR. Deploy runs by itself. Its smoke test checks `/api/readyz`, which now includes the queue and the jobs table, and solves a problem through the queue.
+
+**If you merge first by mistake,** the Deploy run fails while it waits for the API to be ready, because readiness now includes the queue. Run `terraform apply`, then **Actions → Deploy → Run workflow** again.
+
+**Check it yourself** (`<site_url>` is `terraform output -raw site_url`):
+```sh
+curl -s <site_url>/api/readyz | jq .checks         # queue and jobs table: ok
+curl -s <site_url>/api/solve -H 'content-type: application/json' \
+  -d '{"latex": "\\int x \\sin x\\,dx"}' | jq '{cache, answer}'   # "solved" the first time...
+# ...run it again: "redis". The same problem never runs twice.
+```
+
+**If the dead-letter alarm emails you,** a job crashed the worker on all 3 deliveries. The student already got an error. To see which problem it was:
+```sh
+aws sqs receive-message --queue-url "$(aws sqs get-queue-url --queue-name stepsolve-jobs-dlq --query QueueUrl --output text)" \
+  --max-number-of-messages 10 | jq -r '.Messages[].Body | fromjson | .latex'
+```
+The worker's logs on the server show the crash. After fixing it, empty the queue with `aws sqs purge-queue --queue-url <that url>`, or move the messages back for another try from the SQS console's **Start DLQ redrive**.
+
 ## Day to day
 
 **Roll back.** Go to **Actions → Deploy → Run workflow** and enter an older commit SHA. Its images are still in ECR (the last 10 are kept), so the run only restarts them.
@@ -174,7 +224,7 @@ docker compose -f compose.prod.yaml logs -f --tail 100 api worker
 
 **Change the infrastructure:** edit `infra/`, then `terraform plan` and `terraform apply`. `make infra-check` (also run in CI) catches formatting and validation errors without touching AWS.
 
-**Replace the server** (for a newer Amazon Linux, or after changing `user_data.sh`): `terraform apply -replace=aws_instance.app`, then run Deploy again. Postgres data on the old disk is lost, so restore from a backup if you need it. Until phase 7, there's nothing in it.
+**Replace the server** (for a newer Amazon Linux, or after changing `user_data.sh`): `terraform apply -replace=aws_instance.app`, then run Deploy again. Postgres data on the old disk is lost, so restore from a backup if you need it. Since phase 5 it holds the solved-problem cache, which refills itself, so losing it only costs a few slower first solves.
 
 **Tear it all down** (stops all charges except the few-cent state bucket):
 ```sh
@@ -191,6 +241,9 @@ cd bootstrap && terraform destroy   # only if you're done for good; the bucket m
 | The site shows `{"error":"forbidden"}` | Something reached the API without CloudFront's header. Through CloudFront this shouldn't happen; check that the SSM parameter `/stepsolve/origin_secret` matches the distribution (`terraform apply` keeps them in step). |
 | The site shows 502 or 504 | The API isn't running on the server. Open a session and run `docker compose -f compose.prod.yaml ps` and `logs`. |
 | The page loads but solving says "Can't reach the StepSolve API" | Same as above, or the server is a stopped Spot instance. Check its state in the EC2 console. |
+| `/api/readyz` says `queue` or `jobs table` failed with `NoCredentialsError` or a timeout | The containers can't get the instance role's credentials. Check that `terraform apply` set the hop limit to 2: `aws ec2 describe-instances --instance-ids <id> --query 'Reservations[].Instances[].MetadataOptions'`. |
+| `queue` or `jobs table` failed with `AccessDenied` or `NonExistentQueue` | `terraform apply` hasn't run for phase 5 yet, or it ran in another region. |
+| Solving answers 503 "The solver is busy" | More than 50 jobs are waiting. That shouldn't happen at portfolio traffic; check that the worker is running (`docker compose -f compose.prod.yaml ps`). |
 | A budget alert | Open **Billing → Cost Explorer** and group by service. The usual surprise is a second public IPv4 address or a forgotten resource. |
 
 ## Sources for the prices above
@@ -198,3 +251,5 @@ cd bootstrap && terraform destroy   # only if you're done for good; the bucket m
 - [EC2 On-Demand pricing](https://aws.amazon.com/ec2/pricing/on-demand/), plus third-party aggregators for us-west-2 t4g rates ([DevZero](https://www.devzero.io/instances/aws/t4g.micro), [Holori](https://calculator.holori.com/aws/ec2/t4g.micro)). Spot prices move, so check the console.
 - [Public IPv4 address charge, $0.005/hour](https://aws.amazon.com/blogs/aws/new-aws-public-ipv4-address-charge-public-ip-insights/)
 - [AWS Free Tier: $100 + up to $100 in credits, 6-month Free plan](https://aws.amazon.com/about-aws/whats-new/2025/07/aws-free-tier-credits-month-free-plan)
+- [SQS pricing: the first million requests a month are free](https://aws.amazon.com/sqs/pricing/); an idle worker uses about a quarter of that with its 10-second long polls.
+- [DynamoDB on-demand pricing](https://aws.amazon.com/dynamodb/pricing/on-demand): billed per request; a solve is about four small writes and reads, so hundreds of solves a month cost well under a cent.

@@ -1,28 +1,59 @@
-"""FastAPI app: liveness, readiness, and solving (phase 3)."""
+"""FastAPI app: liveness, readiness, and solving through the cache and the job queue."""
 
 from __future__ import annotations
 
 import hmac
 import json
+import logging
 import os
-from collections.abc import Awaitable, Callable
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from typing import Any
 
 import redis
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from stepsolve_api.limits import RateLimiter, client_ip
 from stepsolve_api.readiness import (
     Check,
+    cached,
     postgres_check,
+    queue_check,
     redis_check,
     run_checks,
+    table_check,
     workers_check,
 )
-from stepsolve_api.solving import Busy, NoAnswer, RedisSolver, Solver
+from stepsolve_api.solving import (
+    Busy,
+    Jobs,
+    LazyJobs,
+    NotFound,
+    Progress,
+    Unavailable,
+    job_service,
+)
 from stepsolve_core import ParseError, canonicalize, parse
-from stepsolve_core.jobs import SANDBOX_STATUS_PREFIX
+from stepsolve_core.jobs import SANDBOX_STATUS_PREFIX, solution_key, solver_fingerprint
 from stepsolve_core.lexer import MAX_INPUT_CHARS
+from stepsolve_jobs.config import Settings
+from stepsolve_jobs.contract import JOB_ID, Job
+from stepsolve_jobs.db import Database
+
+log = logging.getLogger("stepsolve.api")
+
+ORIGIN_HEADER = "x-origin-verify"
+DEFAULT_DATABASE_URL = "postgresql://stepsolve:stepsolve@localhost:5432/stepsolve"
+
+# Sandbox outcomes -> (HTTP status, message for the student)
+FAILURES = {
+    "timeout": (422, "This problem took too long to solve."),
+    "cpu_limit": (422, "This problem took too long to solve."),
+    "memory_limit": (422, "This problem needs more memory than the solver allows."),
+}
 
 
 def redis_client(socket_timeout: float | None = 2) -> redis.Redis:
@@ -37,37 +68,78 @@ class SolveRequest(BaseModel):
     latex: str = Field(min_length=1, max_length=MAX_INPUT_CHARS)
 
 
-# Sandbox outcomes -> (HTTP status, message for the student)
-FAILURES = {
-    "timeout": (422, "This problem took too long to solve."),
-    "cpu_limit": (422, "This problem took too long to solve."),
-    "memory_limit": (422, "This problem needs more memory than the solver allows."),
-}
+class Limits(BaseModel):
+    """Requests per minute per IP. Polling is cheap (Redis, then one DynamoDB read)."""
+
+    solve: int = 30
+    poll: int = 600
+
+    @staticmethod
+    def from_env() -> Limits:
+        return Limits(
+            solve=int(os.environ.get("RATE_LIMIT_SOLVE", "30")),
+            poll=int(os.environ.get("RATE_LIMIT_POLL", "600")),
+        )
 
 
-def default_checks() -> dict[str, Check]:
-    client = redis_client()
+def default_checks(client: redis.Redis, settings: Settings) -> dict[str, Check]:
     return {
-        "postgres": postgres_check(
-            os.environ.get(
-                "DATABASE_URL", "postgresql://stepsolve:stepsolve@localhost:5432/stepsolve"
-            )
-        ),
+        "postgres": postgres_check(os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)),
         "redis": redis_check(client),
         "workers": workers_check(client),
+        # Each of these is an AWS request: answer from a short cache.
+        "queue": cached(queue_check(settings.queue_name), ttl_s=15),
+        "jobs table": cached(table_check(settings.table_name), ttl_s=15),
     }
 
 
-ORIGIN_HEADER = "x-origin-verify"
+def answer_response(p: Progress) -> JSONResponse | dict[str, Any]:
+    """A finished job as the HTTP answer, or 202 with where to ask again."""
+    a = p.answer
+    if a is None:
+        if p.source == "lost":
+            return JSONResponse(
+                status_code=504,
+                content={"error": "lost", "message": "No solver answered in time; try again."},
+            )
+        return JSONResponse(
+            status_code=202,
+            content={"job": p.job_id, "status": p.source, "poll": f"/api/jobs/{p.job_id}"},
+        )
+    if not a.ok or a.value is None:
+        status, message = FAILURES.get(a.error or "", (500, "The solver failed on this problem."))
+        return JSONResponse(status_code=status, content={"error": a.error, "message": message})
+    return {**a.value, "worker_ms": a.worker_ms, "cache": p.source, "job": p.job_id}
 
 
 def create_app(
     checks: dict[str, Check] | None = None,
-    solver: Solver | None = None,
+    jobs: Jobs | None = None,
     status_client: redis.Redis | None = None,
     origin_secret: str | None = None,
+    limiter: RateLimiter | None = None,
+    limits: Limits | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="StepSolve API", version="0.1.0")
+    """With no arguments, the production app built from the environment. Tests pass
+    their own checks and a fake ``jobs``; then nothing real is connected to."""
+    production = jobs is None
+    settings = Settings.from_env()
+    client = status_client or (redis_client() if production else None)
+    db = Database(os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)) if production else None
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if db is not None:
+            for attempt in range(15):
+                try:
+                    db.migrate()
+                    break
+                except Exception as exc:  # noqa: BLE001 - Postgres may still be starting
+                    log.warning("migrations not applied yet (%s); retrying", exc)
+                    time.sleep(min(2.0, 0.2 * (attempt + 1)))
+        yield
+
+    app = FastAPI(title="StepSolve API", version="0.1.0", lifespan=lifespan)
     # In production only CloudFront may call the API: it adds this header, and the
     # instance's firewall only admits CloudFront's addresses. Unset locally.
     secret = origin_secret if origin_secret is not None else os.environ.get("ORIGIN_SECRET", "")
@@ -82,15 +154,42 @@ def create_app(
                 return JSONResponse(status_code=403, content={"error": "forbidden"})
             return await call_next(request)
 
-    app.state.checks = checks if checks is not None else default_checks()
-    # The solve call blocks on Redis for up to its own deadline: no socket timeout.
-    app.state.solver = solver if solver is not None else RedisSolver(redis_client(None))
-    app.state.status_client = status_client
+    if checks is None:
+        checks = default_checks(client or redis_client(), settings)
+    app.state.checks = checks
+    if jobs is None:
+        assert client is not None
+        redis_for_jobs = client
+        jobs = LazyJobs(lambda: job_service(redis_for_jobs, db, settings))
+    app.state.jobs = jobs
+    app.state.status_client = client
+    if limiter is None and client is not None:
+        limiter = RateLimiter(client)
+    rates = limits or Limits.from_env()
+
+    def limited(request: Request, route: str, limit: int) -> JSONResponse | None:
+        if limiter is None:
+            return None
+        verdict = limiter.check(route, client_ip(request, bool(secret)), limit)
+        if verdict.allowed:
+            return None
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(verdict.retry_after_s)},
+            content={"error": "rate_limited", "message": "Too many requests; wait a moment."},
+        )
+
+    def refused(status: int, error: str, message: str, retry_after: str) -> JSONResponse:
+        return JSONResponse(
+            status_code=status,
+            headers={"Retry-After": retry_after},
+            content={"error": error, "message": message},
+        )
 
     @app.get("/api/healthz")
     def healthz() -> dict[str, str]:
         """Liveness: the process is up. Never touches dependencies."""
-        return {"status": "ok"}
+        return {"status": "ok", "solver": solver_fingerprint()}
 
     @app.get("/api/readyz")
     def readyz(response: Response) -> dict[str, object]:
@@ -105,8 +204,12 @@ def create_app(
         }
 
     @app.post("/api/solve", response_model=None)
-    def solve(req: SolveRequest) -> dict[str, object] | JSONResponse:
-        """Solve a typed problem. 400 with the error's position if it doesn't parse."""
+    def solve(req: SolveRequest, request: Request) -> dict[str, Any] | JSONResponse:
+        """Solve a typed problem: 200 with the solution if it is cached or finishes within
+        a couple of seconds, else 202 with a job to poll. 400 (with the position) if it
+        doesn't parse."""
+        if (blocked := limited(request, "solve", rates.solve)) is not None:
+            return blocked
         try:
             tree = parse(req.latex)
         except ParseError as err:
@@ -119,43 +222,45 @@ def create_app(
                     "length": err.length,
                 },
             )
-        canonical = canonicalize(tree)
+        job = Job(
+            id=solution_key(tree),
+            latex=req.latex,
+            problem_hash=canonicalize(tree).hash,
+            solver=solver_fingerprint(),
+        )
         try:
-            outcome = app.state.solver(req.latex)
+            progress = app.state.jobs.submit(job)
         except Busy:
-            return JSONResponse(
-                status_code=503,
-                headers={"Retry-After": "2"},
-                content={"error": "busy", "message": "The solver is busy; try again shortly."},
-            )
-        except NoAnswer:
-            return JSONResponse(
-                status_code=504,
-                content={"error": "timeout", "message": "No solver answered in time."},
-            )
-        if not outcome.ok or outcome.value is None:
-            status, message = FAILURES.get(
-                outcome.error or "", (500, "The solver failed on this problem.")
-            )
-            return JSONResponse(
-                status_code=status, content={"error": outcome.error, "message": message}
-            )
-        return {
-            **outcome.value,
-            "hash": canonical.hash,
-            "worker_ms": outcome.worker_ms,
-        }
+            return refused(503, "busy", "The solver is busy; try again shortly.", "2")
+        except Unavailable:
+            return refused(503, "unavailable", "The solver can't be reached right now.", "5")
+        return answer_response(progress)
+
+    @app.get("/api/jobs/{job_id}", response_model=None)
+    def job_status(job_id: str, request: Request) -> dict[str, Any] | JSONResponse:
+        """A job's answer once it has one; 202 while it is queued or running."""
+        if not JOB_ID.match(job_id):
+            return JSONResponse(status_code=404, content={"error": "not_found"})
+        if (blocked := limited(request, "poll", rates.poll)) is not None:
+            return blocked
+        try:
+            progress = app.state.jobs.status(job_id)
+        except NotFound:
+            return JSONResponse(status_code=404, content={"error": "not_found"})
+        except Unavailable:
+            return refused(503, "unavailable", "The solver can't be reached right now.", "5")
+        return answer_response(progress)
 
     @app.get("/api/sandbox")
     def sandbox() -> dict[str, object]:
         """What each live worker's sandbox enforces, and its counters."""
-        client = app.state.status_client or redis_client()
+        c = app.state.status_client or redis_client()
         out: dict[str, object] = {}
-        for key in client.scan_iter(match=f"{SANDBOX_STATUS_PREFIX}*", count=100):
-            raw = client.get(key)
+        for key in c.scan_iter(match=f"{SANDBOX_STATUS_PREFIX}*", count=100):
+            raw = c.get(key)
             if raw:
                 name = key.decode() if isinstance(key, bytes) else str(key)
                 out[name.removeprefix(SANDBOX_STATUS_PREFIX)] = json.loads(raw)
-        return {"workers": out}
+        return {"solver": solver_fingerprint(), "workers": out}
 
     return app
