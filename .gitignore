@@ -19,3 +19,6 @@ web/dist/
 infra/terraform.tfvars
 infra/backend.hcl
 infra/bootstrap/terraform.tfvars
+
+# Local tool config
+.impeccable/

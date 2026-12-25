@@ -8,7 +8,7 @@ variable "github_repo" {
   description = "The GitHub repository allowed to deploy, as owner/name."
   type        = string
   validation {
-    condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repo))
+    condition     = can(regex("^[A-Za-z0-9_.@-]+/[A-Za-z0-9_.@-]+$", var.github_repo))
     error_message = "Use the form owner/name, for example octocat/stepsolve."
   }
 }
