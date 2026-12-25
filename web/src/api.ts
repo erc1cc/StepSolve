@@ -34,6 +34,8 @@ export type SolveError = {
   /** For parse errors: where in the input it went wrong. */
   position?: number;
   length?: number;
+  /** The problem is fine; trying again later may work (busy, rate limited, unreachable). */
+  retryable?: boolean;
 };
 
 export type SolveResult = { ok: true; value: Solution } | { ok: false; error: SolveError };
@@ -44,17 +46,28 @@ export const GIVE_UP_MS = 45_000;
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
+export type JobStatus = "queued" | "running";
+
+export type SolveOptions = {
+  signal?: AbortSignal;
+  /** Called while the job waits in the queue or runs, for the loading state. */
+  onStatus?: (status: JobStatus) => void;
+  fetcher?: Fetch;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+/** Worth a "Try again" button: the problem is fine, the moment wasn't. */
+const RETRYABLE = new Set([429, 502, 503, 504]);
+
 /**
  * POST the problem. The API answers 200 straight away when the solution is cached or
  * finishes within its short inline wait; otherwise 202 with a job to poll, which this
  * does until the job has an answer.
  */
-export async function solve(
-  latex: string,
-  signal?: AbortSignal,
-  fetcher: Fetch = fetch,
-  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
-): Promise<SolveResult> {
+export async function solve(latex: string, opts: SolveOptions = {}): Promise<SolveResult> {
+  const { signal, onStatus } = opts;
+  const fetcher = opts.fetcher ?? fetch;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let resp: Response;
   try {
     resp = await fetcher("/api/solve", {
@@ -66,8 +79,12 @@ export async function solve(
     let body = await readJson(resp);
     const started = Date.now();
     while (resp.status === 202 && typeof body?.poll === "string") {
+      onStatus?.(body.status === "running" ? "running" : "queued");
       if (Date.now() - started > GIVE_UP_MS) {
-        return { ok: false, error: { message: "The solver is taking too long; try again in a moment." } };
+        return {
+          ok: false,
+          error: { message: "The solver is taking too long; try again in a moment.", retryable: true },
+        };
       }
       await sleep(POLL_MS);
       resp = await fetcher(body.poll, { signal });
@@ -76,7 +93,10 @@ export async function solve(
     return toResult(resp, body);
   } catch (e) {
     if (signal?.aborted) throw e;
-    return { ok: false, error: { message: "Can't reach the StepSolve API. Is `make up` running?" } };
+    return {
+      ok: false,
+      error: { message: "Can't reach the StepSolve API. Is `make up` running?", retryable: true },
+    };
   }
 }
 
@@ -93,12 +113,11 @@ function toResult(resp: Response, body: Record<string, unknown> | null): SolveRe
   if (resp.status === 422 && body?.detail) {
     return { ok: false, error: { message: "That input is too long or empty." } };
   }
-  return {
-    ok: false,
-    error: {
-      message: typeof body?.message === "string" ? body.message : `Request failed (${resp.status}).`,
-      position: typeof body?.position === "number" ? body.position : undefined,
-      length: typeof body?.length === "number" ? body.length : undefined,
-    },
+  const error: SolveError = {
+    message: typeof body?.message === "string" ? body.message : `Request failed (${resp.status}).`,
   };
+  if (typeof body?.position === "number") error.position = body.position;
+  if (typeof body?.length === "number") error.length = body.length;
+  if (RETRYABLE.has(resp.status)) error.retryable = true;
+  return { ok: false, error };
 }

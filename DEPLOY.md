@@ -198,6 +198,10 @@ aws sqs receive-message --queue-url "$(aws sqs get-queue-url --queue-name stepso
 ```
 The worker's logs on the server show the crash. After fixing it, empty the queue with `aws sqs purge-queue --queue-url <that url>`, or move the messages back for another try from the SQS console's **Start DLQ redrive**.
 
+## Phase 6: the frontend
+
+Only the web app changes, so there is nothing to apply in AWS. Push to `main` and Deploy uploads the new build to S3 and refreshes CloudFront. The smoke test still checks that the page loads and a problem solves. Saved settings (theme, "try it first", recent problems) live in each visitor's browser, not on the server.
+
 ## Day to day
 
 **Roll back.** Go to **Actions → Deploy → Run workflow** and enter an older commit SHA. Its images are still in ECR (the last 10 are kept), so the run only restarts them.

@@ -4,6 +4,8 @@ export function normalize(latex: string): string {
     .replace(/\\exponentialE/g, "e")
     .replace(/\\differentialD/g, "d")
     .replace(/\\imaginaryI/g, "i")
+    // Inserted as \operatorname{eigenvalues}, MathLive hands it back wrapped in \mathrm.
+    .replace(/\\operatorname\{\\mathrm\{([a-zA-Z]+)\}\}/g, "\\operatorname{$1}")
     .replace(/\\begin\{cases\}([\s\S]*?)\\end\{cases\}/g, (_, body: string) =>
       body
         .split("\\\\")

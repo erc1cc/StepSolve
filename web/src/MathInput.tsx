@@ -5,7 +5,12 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 MathfieldElement.fontsDirectory = null;
 MathfieldElement.soundsDirectory = null;
 
-export type MathInputHandle = { setValue: (latex: string) => void; focus: () => void };
+export type MathInputHandle = {
+  setValue: (latex: string) => void;
+  /** Insert a template at the cursor; `#?` marks its empty slots, the first gets the cursor. */
+  insert: (template: string) => void;
+  focus: () => void;
+};
 
 type Props = { onChange: (latex: string) => void; onSubmit: () => void };
 
@@ -49,6 +54,13 @@ export const MathInput = forwardRef<MathInputHandle, Props>(function MathInput({
       mf.setValue(latex, { silenceNotifications: true });
       handlers.current.onChange(mf.getValue("latex-unstyled"));
       mf.focus();
+    },
+    insert: (template: string) => {
+      const mf = field.current;
+      if (!mf) return;
+      mf.focus();
+      mf.insert(template, { selectionMode: "placeholder", format: "latex" });
+      handlers.current.onChange(mf.getValue("latex-unstyled"));
     },
     focus: () => field.current?.focus(),
   }));

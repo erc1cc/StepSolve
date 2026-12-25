@@ -1,9 +1,28 @@
-import { useEffect, useRef, useState } from "react";
-import { solve, type Method, type Solution, type SolveError } from "./api";
-import { hasPlaceholder, kindLabel, normalize } from "./latex";
-import { Prose, Tex } from "./Math";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { solve, type Solution, type SolveError } from "./api";
+import { Palette } from "./components/Palette";
+import { Result } from "./components/Result";
+import { Failure, Solving, type Waiting } from "./components/States";
+import { hasPlaceholder, normalize } from "./latex";
+import { Tex } from "./Math";
 import { MathInput, type MathInputHandle } from "./MathInput";
+import {
+  addRecent,
+  applyTheme,
+  clearRecent,
+  loadRecent,
+  loadTheme,
+  loadTryFirst,
+  nextTheme,
+  problemFrom,
+  safeStorage,
+  saveTheme,
+  saveTryFirst,
+  urlWith,
+  type Theme,
+} from "./prefs";
 import { fetchReadiness } from "./readiness";
+import type { Mode } from "./walkthrough";
 
 const EXAMPLES = [
   "\\int x e^{x}\\,dx",
@@ -17,37 +36,42 @@ const EXAMPLES = [
   "\\det\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}",
 ];
 
-const CHECKS: Record<string, string> = {
-  exact: "checked exactly",
-  numeric: "checked numerically",
-  claims: "claims checked",
-  "solution sets": "same solutions",
-  "row reduction": "row equivalent",
-  "same span": "same span",
-  "eigenvalues and eigenspaces": "same eigenpairs",
-};
+const THEME_LABEL: Record<Theme, string> = { system: "Auto", light: "Light", dark: "Dark" };
 
 type State =
   | { phase: "idle" }
-  | { phase: "solving" }
-  | { phase: "done"; value: Solution }
+  | { phase: "solving"; status: Waiting; since: number }
+  | { phase: "done"; value: Solution; at: number }
   | { phase: "failed"; error: SolveError; input: string };
+
+const store = safeStorage();
 
 export function App() {
   const input = useRef<MathInputHandle>(null);
   const [latex, setLatex] = useState("");
   const [state, setState] = useState<State>({ phase: "idle" });
-  const [picked, setPicked] = useState(0);
   const [apiUp, setApiUp] = useState<boolean | null>(null);
+  const [recent, setRecent] = useState(() => loadRecent(store));
+  const [theme, setTheme] = useState<Theme>(() => loadTheme(store));
+  const [mode, setMode] = useState<Mode>("step");
+  const [tryFirst, setTryFirst] = useState(() => loadTryFirst(store));
   const inflight = useRef<AbortController | null>(null);
+  const lastInput = useRef("");
   const resultRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    applyTheme(document.documentElement, theme);
+    saveTheme(store, theme);
+  }, [theme]);
+
+  useEffect(() => saveTryFirst(store, tryFirst), [tryFirst]);
 
   // Bring a fresh answer into view if it landed below the fold.
   useEffect(() => {
     if (state.phase !== "done" && state.phase !== "failed") return;
     const el = resultRef.current;
     if (el && el.getBoundingClientRect().top > window.innerHeight * 0.6) {
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
     }
   }, [state]);
 
@@ -59,22 +83,66 @@ export function App() {
     return () => ctrl.abort();
   }, []);
 
-  async function run(source = latex) {
+  const run = useCallback(async (source: string, record = true) => {
     const text = normalize(source);
     if (!text || hasPlaceholder(text)) return;
+    lastInput.current = text;
+    // The problem goes in the address bar: refresh, back and a shared link reopen it.
+    if (record && problemFrom(window.location.search) !== text) {
+      window.history.pushState(null, "", urlWith(window.location.href, text));
+    }
     inflight.current?.abort();
     const ctrl = new AbortController();
     inflight.current = ctrl;
-    setState({ phase: "solving" });
+    setState({ phase: "solving", status: "sending", since: Date.now() });
     try {
-      const r = await solve(text, ctrl.signal);
+      const r = await solve(text, {
+        signal: ctrl.signal,
+        onStatus: (status) => !ctrl.signal.aborted && setState((s) => (s.phase === "solving" ? { ...s, status } : s)),
+      });
       if (ctrl.signal.aborted) return;
-      setPicked(0);
-      setState(r.ok ? { phase: "done", value: r.value } : { phase: "failed", error: r.error, input: text });
+      if (r.ok) {
+        setRecent(addRecent(store, text));
+        setState({ phase: "done", value: r.value, at: Date.now() });
+      } else {
+        setState({ phase: "failed", error: r.error, input: text });
+      }
     } catch {
-      /* aborted by a newer request */
+      /* aborted by a newer request, or cancelled */
     }
-  }
+  }, []);
+
+  const cancel = useCallback(() => {
+    inflight.current?.abort();
+    inflight.current = null;
+    setState({ phase: "idle" });
+    input.current?.focus();
+  }, []);
+
+  // Open the problem in the address bar, now and whenever back/forward changes it.
+  useEffect(() => {
+    function fromUrl() {
+      const q = problemFrom(window.location.search);
+      if (q) {
+        input.current?.setValue(q);
+        void run(q, false);
+      } else {
+        inflight.current?.abort();
+        input.current?.setValue("");
+        setState({ phase: "idle" });
+      }
+    }
+    if (problemFrom(window.location.search)) fromUrl();
+    window.addEventListener("popstate", fromUrl);
+    return () => window.removeEventListener("popstate", fromUrl);
+  }, [run]);
+
+  useEffect(() => {
+    if (state.phase !== "solving") return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && cancel();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [state.phase, cancel]);
 
   function tryExample(ex: string) {
     input.current?.setValue(ex);
@@ -82,9 +150,13 @@ export function App() {
   }
 
   const incomplete = hasPlaceholder(latex);
+  const solving = state.phase === "solving";
 
   return (
     <>
+      <a className="skip" href="#problem">
+        Skip to the problem
+      </a>
       <header className="topbar">
         <div className="wrap topbar-row">
           <span className="wordmark">StepSolve</span>
@@ -92,10 +164,19 @@ export function App() {
           <span className="eyebrow status" data-up={apiUp ?? undefined}>
             <i /> {apiUp === null ? "connecting" : apiUp ? "solver online" : "solver offline"}
           </span>
+          <button
+            type="button"
+            className="theme-btn mono"
+            onClick={() => setTheme(nextTheme(theme))}
+            aria-label={`Theme: ${THEME_LABEL[theme]}. Switch to ${THEME_LABEL[nextTheme(theme)]}`}
+            title="Theme"
+          >
+            <span className="theme-dot" aria-hidden="true" data-theme-choice={theme} /> {THEME_LABEL[theme]}
+          </button>
         </div>
       </header>
 
-      <main className="wrap">
+      <main className="wrap" id="problem">
         <section className="ask">
           <p className="eyebrow">Type a problem</p>
           <h1>See every way to solve it.</h1>
@@ -108,22 +189,19 @@ export function App() {
             className="input-row"
             onSubmit={(e) => {
               e.preventDefault();
-              void run();
+              void run(latex);
             }}
           >
-            <MathInput ref={input} onChange={setLatex} onSubmit={() => void run()} />
-            <button
-              className="btn btn-ink"
-              type="submit"
-              disabled={!latex.trim() || incomplete || state.phase === "solving"}
-            >
-              {state.phase === "solving" ? "Solving…" : "Solve"} <kbd>↵</kbd>
+            <MathInput ref={input} onChange={setLatex} onSubmit={() => void run(latex)} />
+            <button className="btn btn-ink" type="submit" disabled={!latex.trim() || incomplete || solving}>
+              {solving ? "Solving…" : "Solve"} <kbd>↵</kbd>
             </button>
           </form>
+          <Palette onInsert={(t) => input.current?.insert(t)} />
           <p className="hint">
             {incomplete
-              ? "Fill in the empty boxes first."
-              : "Type int, sqrt, lim or / and it formats as you go. After int, _ and ^ add bounds; write a double integral as two, like ∫∫ … dy dx. Separate equations with commas."}
+              ? "Fill in the empty boxes first (Tab moves between them)."
+              : "Or type it: int, sqrt, lim and / format as you go; _ and ^ add bounds. Separate equations with commas."}
           </p>
 
           <div className="examples">
@@ -134,125 +212,50 @@ export function App() {
               </button>
             ))}
           </div>
+          {recent.length > 0 && (
+            <div className="examples recent">
+              <span className="eyebrow">Recent</span>
+              {recent.map((r) => (
+                <button key={r} type="button" className="chip" onClick={() => tryExample(r)}>
+                  <Tex latex={r} />
+                </button>
+              ))}
+              <button
+                type="button"
+                className="link-btn mono"
+                onClick={() => {
+                  clearRecent(store);
+                  setRecent([]);
+                }}
+              >
+                Clear
+              </button>
+            </div>
+          )}
         </section>
 
         <div ref={resultRef} className="result-anchor" aria-live="polite">
-          {state.phase === "failed" && <Failure error={state.error} input={state.input} />}
-          {state.phase === "solving" && <div className="result skeleton" aria-busy="true" />}
-          {state.phase === "done" && <Result value={state.value} picked={picked} onPick={setPicked} />}
+          {state.phase === "solving" && <Solving status={state.status} since={state.since} onCancel={cancel} />}
+          {state.phase === "failed" && (
+            <Failure
+              error={state.error}
+              input={state.input}
+              onRetry={() => void run(lastInput.current, false)}
+              onEdit={() => input.current?.focus()}
+            />
+          )}
+          {state.phase === "done" && (
+            <Result
+              key={state.at}
+              value={state.value}
+              mode={mode}
+              onMode={setMode}
+              tryFirst={tryFirst}
+              onTryFirst={setTryFirst}
+            />
+          )}
         </div>
       </main>
     </>
-  );
-}
-
-function Failure({ error, input }: { error: SolveError; input: string }) {
-  const at = error.position;
-  return (
-    <section className="result failure" role="alert">
-      <p className="eyebrow">Couldn't solve that</p>
-      <p>{error.message}</p>
-      {at !== undefined && (
-        <pre className="where">
-          {input.slice(0, at)}
-          <mark>{input.slice(at, at + Math.max(error.length ?? 1, 1)) || " "}</mark>
-          {input.slice(at + Math.max(error.length ?? 1, 1))}
-        </pre>
-      )}
-    </section>
-  );
-}
-
-function Result({ value, picked, onPick }: { value: Solution; picked: number; onPick: (i: number) => void }) {
-  const method: Method | undefined = value.methods[picked];
-  const ms = value.timings_ms.total;
-  const cached = value.cache !== undefined && value.cache !== "solved";
-  return (
-    <section className="result">
-      <div className="summary">
-        <div>
-          <p className="eyebrow">
-            <b>{kindLabel(value.kind)}</b>
-            {cached ? <> · from cache</> : ms !== undefined && <> · solved in {Math.round(ms)} ms</>}
-          </p>
-          <Tex latex={value.problem} display />
-        </div>
-        {value.answer && (
-          <div className="answer">
-            <p className="eyebrow">Answer</p>
-            <Tex latex={value.answer} display />
-          </div>
-        )}
-      </div>
-
-      {value.methods.length === 0 ? (
-        <p className="muted">No step-by-step method covers this one yet, so only the answer is shown.</p>
-      ) : (
-        <div className="body">
-          <nav className="methods" aria-label="Methods">
-            <p className="eyebrow">
-              {value.methods.length} {value.methods.length === 1 ? "method" : "methods"}
-            </p>
-            {value.methods.map((m, i) => (
-              <button
-                key={m.id + i}
-                type="button"
-                className="method"
-                aria-current={i === picked}
-                onClick={() => onPick(i)}
-              >
-                <span className="mono idx">{String(i + 1).padStart(2, "0")}</span>
-                <span className="method-text">
-                  <span className="method-name">
-                    <Prose text={m.name} />
-                  </span>
-                  <span className="method-when">
-                    <Prose text={m.when} />
-                  </span>
-                </span>
-                <span className="mono count">{m.step_count} {m.step_count === 1 ? "step" : "steps"}</span>
-              </button>
-            ))}
-          </nav>
-
-          {method && (
-            <ol className="steps" key={picked}>
-              {method.steps.map((s, i) => (
-                <li key={i} className="step">
-                  <span className="mono idx">{i + 1}</span>
-                  <div className="step-body">
-                    <div className="step-head">
-                      <span className="rule">{s.rule}</span>
-                      {CHECKS[s.checked] && <span className="check mono">✓ {CHECKS[s.checked]}</span>}
-                    </div>
-                    <p className="why">
-                      <Prose text={s.why} />
-                    </p>
-                    {(s.latex ?? s.note) && (
-                      <div className="state">
-                        <Tex latex={(s.latex ?? s.note)!} display />
-                      </div>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
-      )}
-
-      {value.rejected.length > 0 && (
-        <details className="rejected">
-          <summary className="eyebrow">Methods that didn't apply ({value.rejected.length})</summary>
-          <ul>
-            {value.rejected.map((r) => (
-              <li key={r.id}>
-                <span className="mono">{r.id.replace(/_/g, " ")}</span> <span className="muted">{r.reason}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </section>
   );
 }

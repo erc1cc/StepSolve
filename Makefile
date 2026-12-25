@@ -1,4 +1,4 @@
-.PHONY: setup check test lint web-check web up down smoke sandbox-test infra-check queue-test bench
+.PHONY: setup check test lint web-check web-e2e web up down smoke sandbox-test infra-check queue-test bench
 
 setup:            ## Install Python and web dependencies
 	uv sync --all-packages
@@ -14,6 +14,9 @@ test:             ## Python unit tests
 
 web-check:        ## Frontend type-check, tests, build
 	cd web && npm run typecheck && npm test && npm run build
+
+web-e2e:          ## Browser tests of the built UI against a fake API (Playwright)
+	cd web && npx playwright install chromium >/dev/null && npm run e2e
 
 web:              ## Run the UI at http://localhost:5173 (needs `make up` for the API)
 	cd web && npm run dev

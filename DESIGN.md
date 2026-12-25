@@ -25,7 +25,7 @@ Every path ends on an **editable confirm screen** in the same MathLive editor. N
 
 RAG corpus: OpenStax Calculus Vol 1–2 (CC BY) and Hefferon *Linear Algebra* (CC BY-SA). Every excerpt carries its source and licence for citations.
 
-UI: method cards (technique, when to use it, step count, verified badge) → step-by-step KaTeX walkthrough, with a "why?" note on each step citing its source. A compare view comes in a later phase.
+UI: method cards (technique, when to use it, step count, verified badge) → step-by-step walkthrough, with a "why?" note on each step citing its source. Math is drawn by MathLive, which the input needs anyway, rather than KaTeX: one math library instead of two (changed in phase 6). A compare view comes in a later phase.
 
 ## Headline engineering
 

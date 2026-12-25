@@ -8,6 +8,11 @@ describe("normalize", () => {
   it("turns a cases block into a comma list", () => {
     expect(normalize("\\begin{cases}x+y&=3\\\\x-y&=1\\end{cases}")).toBe("x+y=3, x-y=1");
   });
+  it("unwraps the \\mathrm MathLive puts inside \\operatorname", () => {
+    expect(normalize("\\operatorname{\\mathrm{eigenvalues}}\\begin{pmatrix}2 & 1\\\\ 1 & 2\\end{pmatrix}")).toBe(
+      "\\operatorname{eigenvalues}\\begin{pmatrix}2 & 1\\\\ 1 & 2\\end{pmatrix}",
+    );
+  });
   it("leaves ordinary input alone", () => {
     expect(normalize("  x^2-5x+6=0 ")).toBe("x^2-5x+6=0");
   });

@@ -4,7 +4,7 @@ Type, photograph or say a calculus or linear algebra problem. StepSolve shows se
 
 The full design and phase plan are in [DESIGN.md](DESIGN.md).
 
-**Status:** phase 5. Typed problems (including definite and double integrals) are solved with SymPy-only methods, each step verified, inside a sandboxed process pool, and shown in the browser. Jobs travel over SQS with their state in DynamoDB; answers are cached in Redis and kept in Postgres, so a repeated problem comes back in a few milliseconds. The AWS deploy (Terraform, GitHub Actions, one EC2 instance behind CloudFront) is in [DEPLOY.md](DEPLOY.md), including the phase 5 steps. Phase 6 is the full frontend.
+**Status:** phase 6. Typed problems (including definite and double integrals) are solved with SymPy-only methods, each step verified, inside a sandboxed process pool. The browser shows each verified method as a card and walks through it one step at a time, with "why?" notes, a "try it first" mode, a math palette, shareable links, recent problems and dark mode. Jobs travel over SQS with their state in DynamoDB; answers are cached in Redis and kept in Postgres. The AWS deploy (Terraform, GitHub Actions, one EC2 instance behind CloudFront) is in [DEPLOY.md](DEPLOY.md). Phase 7 adds the textbook corpus, RAG and LLM-proposed methods.
 
 ## Run it locally
 
@@ -19,12 +19,18 @@ make queue-test    # queue fault tests on the local SQS/DynamoDB stand-ins and P
 make bench         # every golden problem through the stack, then again from the cache
 make infra-check   # terraform fmt + validate (no AWS calls)
 make web           # the UI at http://localhost:5173 (with the stack up)
+make web-e2e       # browser tests of the UI against a fake API (Playwright)
 make down
 ```
 
 ## Try it
 
-In the browser: `make up`, then `make web`, and open http://localhost:5173. Type into the box the way you would in Desmos (`int`, `sqrt`, `lim`, `/`, `^`, `_`), press Enter, then pick a method on the left to walk through its steps. The chips under the box are ready-made examples.
+In the browser: `make up`, then `make web`, and open http://localhost:5173.
+
+- **Enter a problem.** Type into the box the way you would in Desmos (`int`, `sqrt`, `lim`, `/`, `^`, `_`), or use the palette under it, which drops in a template with the cursor in its first slot; Tab moves between slots. Press Enter. The chips are ready-made examples.
+- **Pick a method** from the cards on the left (↑ and ↓ move between them). Each shows when it fits, its length and what checked it; the shortest is marked.
+- **Walk through it** with Next or → (Back or ←). "Why?" opens a step's explanation; "Show all" lists every step. **Try it first** hides each result, and the answer, until you've worked it out.
+- **The address bar** holds the problem: refresh, back and forward, and a copied link all reopen it. Your last 10 problems stay under **Recent** (in this browser only). The top bar switches between automatic, light and dark.
 
 
 Solve on your machine, no Docker (the solver runs in-process, without the sandbox):
@@ -84,7 +90,7 @@ Locally, [ElasticMQ](https://github.com/softwaremill/elasticmq) stands in for SQ
 | `services/api` | FastAPI app (`/api/healthz`, `/api/readyz`, `/api/solve`, `/api/jobs/<id>`, `/api/sandbox`), rate limits |
 | `services/worker` | Runs the pool, fed from SQS; heartbeat for readiness |
 | `golden/typed.json` | Typed golden set: input, kind, methods that must verify, expected answer |
-| `web` | React + TypeScript frontend (Vite) |
+| `web` | React + TypeScript frontend (Vite): `src/components/` (method cards, walkthrough, palette), pure logic in `src/walkthrough.ts` and `src/prefs.ts`, Playwright tests in `e2e/` |
 | `compose.yaml` | Local stack |
 | `deploy/` | What runs on the EC2 instance: `compose.prod.yaml`, `deploy.sh`, nightly `backup.sh` |
 | `infra/` | Terraform: VPC, EC2, CloudFront, S3, ECR, SSM secrets, GitHub OIDC role, budget, SQS + DynamoDB + dead-letter alarm (`queue.tf`); `bootstrap/` makes the state bucket |

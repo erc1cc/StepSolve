@@ -1,0 +1,164 @@
+{
+ "hash": "dbca57000098ac456e184f56762ee0ad36905088916aec1b078d61eee560eab7",
+ "kind": "system",
+ "answer": "x = 2,\\quad y = 1",
+ "methods": [
+  {
+   "id": "substitution",
+   "name": "Substitution",
+   "when": "One equation already has (or easily gives) a variable on its own.",
+   "steps": [
+    {
+     "why": "Pick an equation where a variable is easy to get alone.",
+     "note": null,
+     "rule": "Solve for $x$",
+     "latex": "\\begin{cases} x - y = 1 \\\\ x = 3 - y \\end{cases}",
+     "checked": "solution sets"
+    },
+    {
+     "why": "Replace it in the other equations: one fewer unknown.",
+     "note": null,
+     "rule": "Substitute $x = 3 - y$",
+     "latex": "\\begin{cases} - 2 y = -2 \\\\ x = 3 - y \\end{cases}",
+     "checked": "solution sets"
+    },
+    {
+     "why": "Pick an equation where a variable is easy to get alone.",
+     "note": null,
+     "rule": "Solve for $y$",
+     "latex": "\\begin{cases} x = 2 \\\\ y = 1 \\end{cases}",
+     "checked": "solution sets"
+    },
+    {
+     "why": "Put the values into the earlier expressions.",
+     "note": null,
+     "rule": "Back-substitute",
+     "latex": "x = 2,\\quad y = 1",
+     "checked": "solution sets"
+    }
+   ],
+   "answer": "x = 2,\\quad y = 1",
+   "verified": true,
+   "step_count": 4
+  },
+  {
+   "id": "elimination",
+   "name": "Elimination",
+   "when": "Two or three equations whose coefficients line up nicely.",
+   "steps": [
+    {
+     "why": "Multiply equations so one variable has opposite coefficients, then add.",
+     "note": "\\text{eq}_{2} \\to \\text{eq}_{2} - \\text{eq}_{1}",
+     "rule": "Eliminate a variable",
+     "latex": "\\begin{cases} x + y = 3 \\\\ - 2 y = -2 \\end{cases}",
+     "checked": "solution sets"
+    },
+    {
+     "why": "Back-substitute the values already found.",
+     "note": null,
+     "rule": "Solve for $y$",
+     "latex": "\\begin{cases} x + y = 3 \\\\ y = 1 \\end{cases}",
+     "checked": "solution sets"
+    },
+    {
+     "why": "Back-substitute the values already found.",
+     "note": null,
+     "rule": "Solve for $x$",
+     "latex": "\\begin{cases} x = 2 \\\\ y = 1 \\end{cases}",
+     "checked": "solution sets"
+    },
+    {
+     "why": "Every variable is known.",
+     "note": null,
+     "rule": "Solution",
+     "latex": "x = 2,\\quad y = 1",
+     "checked": "solution sets"
+    }
+   ],
+   "answer": "x = 2,\\quad y = 1",
+   "verified": true,
+   "step_count": 4
+  },
+  {
+   "id": "row_reduction",
+   "name": "Augmented matrix (Gauss-Jordan)",
+   "when": "Any linear system, especially with three or more unknowns.",
+   "steps": [
+    {
+     "why": "One row per equation: the coefficients, then the right-hand side.",
+     "note": null,
+     "rule": "Augmented matrix",
+     "latex": "\\left[\\begin{array}{cc|c} 1 & 1 & 3 \\\\ 1 & -1 & 1 \\end{array}\\right]",
+     "checked": "solution sets"
+    },
+    {
+     "why": "Row operations don't change the solutions.",
+     "note": "R_{2} \\to R_{2} - R_{1}",
+     "rule": "Clear the column (column 1)",
+     "latex": "\\left[\\begin{array}{cc|c} 1 & 1 & 3 \\\\ 0 & -2 & -2 \\end{array}\\right]",
+     "checked": "row reduction"
+    },
+    {
+     "why": "Row operations don't change the solutions.",
+     "note": "R_{2} \\to - \\frac{1}{2}R_{2},\\quad R_{1} \\to R_{1} - R_{2}",
+     "rule": "Clear the column (column 2)",
+     "latex": "\\left[\\begin{array}{cc|c} 1 & 0 & 2 \\\\ 0 & 1 & 1 \\end{array}\\right]",
+     "checked": "row reduction"
+    },
+    {
+     "why": "Each row now says one variable equals a number (free variables can be anything).",
+     "note": null,
+     "rule": "Read off the solution",
+     "latex": "x = 2,\\quad y = 1",
+     "checked": "solution sets"
+    }
+   ],
+   "answer": "x = 2,\\quad y = 1",
+   "verified": true,
+   "step_count": 4
+  },
+  {
+   "id": "cramer",
+   "name": "Cramer's rule",
+   "when": "A small square system (2\u00d72 or 3\u00d73) with a nonzero determinant.",
+   "steps": [
+    {
+     "why": "Cramer's rule works when this is not 0.",
+     "note": "\\det A = \\left|{\\begin{matrix}1 & 1\\\\1 & -1\\end{matrix}}\\right| = -2",
+     "rule": "Determinant of the coefficients",
+     "latex": null,
+     "checked": "claims"
+    },
+    {
+     "why": "$x_i = \\frac{\\det A_i}{\\det A}$, where $A_i$ has column i replaced by the right-hand side.",
+     "note": null,
+     "rule": "Cramer's rule",
+     "latex": "x = \\frac{\\left|{\\begin{matrix}3 & 1\\\\1 & -1\\end{matrix}}\\right|}{-2},\\quad y = \\frac{\\left|{\\begin{matrix}1 & 3\\\\1 & 1\\end{matrix}}\\right|}{-2}",
+     "checked": "solution sets"
+    },
+    {
+     "why": "Work out each determinant and divide.",
+     "note": null,
+     "rule": "Evaluate",
+     "latex": "x = 2,\\quad y = 1",
+     "checked": "solution sets"
+    }
+   ],
+   "answer": "x = 2,\\quad y = 1",
+   "verified": true,
+   "step_count": 3
+  }
+ ],
+ "problem": "\\begin{cases} x + y = 3 \\\\ x - y = 1 \\end{cases}",
+ "rejected": [],
+ "timings_ms": {
+  "total": 12.27,
+  "cramer": 1.2,
+  "elimination": 1.5,
+  "substitution": 6.68,
+  "row_reduction": 1.82
+ },
+ "worker_ms": 12.5,
+ "cache": "solved",
+ "job": "594fb6f47ebd3487faee5d6d84268ec495dcdd9bfa8bcde19591f01c6e9b74f8"
+}
