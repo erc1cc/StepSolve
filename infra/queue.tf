@@ -37,10 +37,12 @@ resource "aws_sqs_queue" "ai" {
   message_retention_seconds  = 3600
   receive_wait_time_seconds  = 10
   sqs_managed_sse_enabled    = true
-  redrive_policy = jsonencode({
-    deadLetterTargetArn = aws_sqs_queue.jobs_dlq.arn
-    maxReceiveCount     = 3
-  })
+
+  # The redrive policy is its own resource below: SQS refuses it until the DLQ's allow
+  # list names this queue, and that list needs this queue's ARN first.
+  lifecycle {
+    ignore_changes = [redrive_policy]
+  }
 }
 
 resource "aws_sqs_queue_redrive_allow_policy" "jobs_dlq" {
@@ -49,6 +51,15 @@ resource "aws_sqs_queue_redrive_allow_policy" "jobs_dlq" {
     redrivePermission = "byQueue"
     sourceQueueArns   = [aws_sqs_queue.jobs.arn, aws_sqs_queue.ai.arn]
   })
+}
+
+resource "aws_sqs_queue_redrive_policy" "ai" {
+  queue_url = aws_sqs_queue.ai.id
+  redrive_policy = jsonencode({
+    deadLetterTargetArn = aws_sqs_queue.jobs_dlq.arn
+    maxReceiveCount     = 3
+  })
+  depends_on = [aws_sqs_queue_redrive_allow_policy.jobs_dlq]
 }
 
 # One item per job; items delete themselves a day after creation (TTL on expires_at).

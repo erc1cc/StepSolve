@@ -221,10 +221,10 @@ Only the web app changes, so there is nothing to apply in AWS. Push to `main` an
 **2. Apply**, after CI passes on your branch and before you merge:
 ```sh
 cd infra
-terraform plan    # expect: 1 to add, 3 to change, 0 to destroy
+terraform plan    # expect: 2 to add, 3 to change, 0 to destroy
 terraform apply
 ```
-The 1 to add is the `stepsolve-ai` queue. The 3 to change are the server's permissions, the dead-letter queue's list of sources, and the alarm's description. If the plan shows anything to destroy or replace, stop and look before applying.
+The 2 to add are the `stepsolve-ai` queue and its redrive policy, a separate resource because SQS accepts it only after the dead-letter queue lists the new queue. The 3 to change are the server's permissions, the dead-letter queue's list of sources, and the alarm's description. If the plan shows anything to destroy or replace, stop and look before applying.
 
 **3. Merge and push.** Deploy starts the new `ai` container. On its first start it downloads the pinned textbook chapters (about 6 MB) and embeds them, a minute or two; later starts skip that. Watch it from a shell on the server:
 ```sh

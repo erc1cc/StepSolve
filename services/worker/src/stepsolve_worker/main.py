@@ -343,7 +343,10 @@ def main() -> None:
     queue = connect(lambda: JobQueue(client("sqs"), settings.queue_name))
     ai_queue = None
     if os.environ.get("AI", "on") != "off":
-        ai_queue = connect(lambda: JobQueue(client("sqs"), settings.ai_queue_name))
+        try:
+            ai_queue = connect(lambda: JobQueue(client("sqs"), settings.ai_queue_name))
+        except Exception as exc:  # noqa: BLE001 - solving must not wait on the AI queue
+            log.warning("no AI queue (%s): solving without model-proposed methods", exc)
     store = JobStore(client("dynamodb"), settings.table_name, settings.stale_s)
     citations = Corpus(db).citations if db is not None else None
     worker = Worker(
