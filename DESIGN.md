@@ -20,10 +20,10 @@ Every path ends on an **editable confirm screen** in the same MathLive editor. N
 ## Solving: "propose, then prove"
 
 1. **Parse and canonicalize** with our own parser into an expression tree, then a normal form (sort commutative terms, rename variables, fold constants). The hash of that form identifies the problem. The solution cache key is the normal form *without* renaming, plus a fingerprint of the solver code: a cached solution's steps are written in the student's own letters, and a solver change must never serve an old answer. (Changed in phase 5.)
-2. **Propose** methods: rules on the tree, plus RAG examples and LLM suggestions.
+2. **Propose** methods: rules on the tree, plus LLM suggestions grounded in RAG examples. The LLM's methods arrive a few seconds after SymPy's, so the "under 2 s" target holds (phase 7).
 3. **Prove**: SymPy checks every step of every method. Methods that fail never reach the student. At least one method always comes from SymPy alone, so the app keeps working when the LLM is down or over its spend cap.
 
-RAG corpus: OpenStax Calculus Vol 1–2 (CC BY) and Hefferon *Linear Algebra* (CC BY-SA). Every excerpt carries its source and licence for citations.
+RAG corpus: the chapters of OpenStax *Calculus* Vol 1–3 that the solver covers (CC BY-NC-SA 4.0: free use, non-commercial, share-alike; StepSolve is non-commercial) and Hefferon *Linear Algebra* (CC BY-SA 2.5), read from their source files at pinned commits. Every passage carries its source and licence for citations. Embeddings: Amazon Titan Text Embeddings V2, 512 dimensions. (Licence and volumes corrected in phase 7.)
 
 UI: method cards (technique, when to use it, step count, verified badge) → step-by-step walkthrough, with a "why?" note on each step citing its source. Math is drawn by MathLive, which the input needs anyway, rather than KaTeX: one math library instead of two (changed in phase 6). A compare view comes in a later phase.
 
@@ -49,11 +49,11 @@ UI: method cards (technique, when to use it, step count, verified badge) → ste
 | DynamoDB | Job state and idempotency keys, with TTL |
 | S3 | Uploads, Postgres backups, analytics Parquet |
 
-## Infrastructure: AWS us-west-2, ≤ $10/month, no Kubernetes
+## Infrastructure: AWS us-east-2, ≤ $10/month, no Kubernetes
 
 - One small t4g EC2 instance running Docker Compose: API (FastAPI), worker, Postgres + pgvector, Redis. Nightly `pg_dump` to S3.
 - Pay-per-use: SQS, DynamoDB, S3, Lambda for OCR, Transcribe, CloudFront for the frontend. Route 53 with a real domain.
-- LLM: a Bedrock model, with a **$5/month spend cap enforced in the app** (cache-only plus SymPy-only once it's hit).
+- LLM: Claude Haiku 5.5 through Claude in Amazon Bedrock, with a **$5/month spend cap enforced in the app** (SymPy-only once it's hit), plus 10 new problems per visitor per hour. Proposals are saved per problem, so a problem asked again costs nothing, even after a solver change.
 - AWS Budgets alarms at $8 and $12.
 - Terraform for everything, plus GitHub Actions CI/CD.
 - Observability: JSON logs and a few metrics in CloudWatch (free tier), and a public `/status` page with live p50/p95 latency, cache hit rate, queue depth and verified-method rate. Prometheus and Grafana run in local Compose only.

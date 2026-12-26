@@ -1,0 +1,24 @@
+[project]
+name = "stepsolve-ai"
+version = "0.1.0"
+description = "StepSolve AI service: textbook retrieval and model-proposed methods (phase 7)"
+requires-python = ">=3.13"
+dependencies = [
+    "anthropic[bedrock]>=1.0",
+    "redis>=5.2",
+    "stepsolve-core",
+    "stepsolve-jobs",
+    "stepsolve-rag",
+]
+
+[tool.uv.sources]
+stepsolve-core = { workspace = true }
+stepsolve-jobs = { workspace = true }
+stepsolve-rag = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/stepsolve_ai"]

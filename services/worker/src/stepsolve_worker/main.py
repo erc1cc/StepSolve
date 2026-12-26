@@ -13,6 +13,13 @@ For each message (see stepsolve_jobs for the whole life of a job):
   message back at once; SQS counts the deliveries and moves the job to the dead-letter
   queue after ``max_receives``. On the last delivery the job is marked failed first,
   so the student gets an answer instead of waiting for one that will never come.
+
+Phase 7 adds two things. A solve asked to (``job.ai``) is saved with ``more: pending``
+and sends a request to the AI queue. A ``check`` job carries the methods a model
+proposed for it: the sandbox verifies them (stepsolve_core.solve.proposal), and those
+that pass join the stored solution, each citing the textbook passage it follows.
+Checks are idempotent (a method already there is not added twice), so they need no
+claim in the job table. SymPy's own methods get their textbook citation when saved.
 """
 
 from __future__ import annotations
@@ -28,13 +35,14 @@ from typing import Any
 
 import redis
 
-from stepsolve_core.jobs import SANDBOX_STATUS_PREFIX, solver_fingerprint
+from stepsolve_core.jobs import PROPOSAL_KINDS, SANDBOX_STATUS_PREFIX, solver_fingerprint
 from stepsolve_jobs.cache import MISMATCH_TTL_S, SolutionCache
 from stepsolve_jobs.config import Settings, client
-from stepsolve_jobs.contract import Answer, Job, retryable
+from stepsolve_jobs.contract import AiRequest, Answer, Job, retryable
 from stepsolve_jobs.db import Database
 from stepsolve_jobs.queue import JobQueue, Message
 from stepsolve_jobs.store import JobStore
+from stepsolve_rag.store import Corpus, citation_for
 from stepsolve_sandbox import JobResult, Limits, Pool
 from stepsolve_worker.heartbeat import HEARTBEAT_INTERVAL_S, HEARTBEAT_TTL_S, beat
 from stepsolve_worker.solver import handle, warm
@@ -46,6 +54,8 @@ log = logging.getLogger("stepsolve.worker")
 # only peeks. Heartbeats come between waits, inside their 15 s TTL.
 IDLE_WAIT_S = 10
 LATER_S = 5  # a duplicate of a job another worker holds comes back after this long
+CITATIONS_TTL_S = 600  # how long the method -> textbook passage table is reused
+CHECK = "check:"  # in-hand key prefix: a check never collides with a solve of the job
 
 
 def limits_from_env() -> Limits:
@@ -78,8 +88,12 @@ class Worker:
         status: Any,
         worker_id: str,
         settings: Settings,
+        ai_queue: JobQueue | None = None,
+        citations: Any = None,
     ) -> None:
         self.queue = queue
+        self.ai_queue = ai_queue  # None: no model-proposed methods
+        self.citations = citations  # () -> {method id: citation}, or None
         self.store = store
         self.cache = cache
         self.db = db
@@ -91,6 +105,7 @@ class Worker:
         self.in_hand: dict[str, InHand] = {}
         self.last_beat = 0.0
         self.stopping = False
+        self._citations: tuple[float, dict[str, dict[str, str]]] | None = None
 
     def step(self, idle_wait_s: int = IDLE_WAIT_S) -> None:
         """One turn of the loop: heartbeat, take jobs while the sandbox has room, collect."""
@@ -112,6 +127,9 @@ class Worker:
             log.warning("dropping a malformed message: %s", exc)
             self.queue.delete(m.receipt)
             return
+        if job.task == "check":
+            self.accept_check(job, m)
+            return
         if job.id in self.in_hand:  # a duplicate of the job being solved right here
             self.in_hand[job.id].receipts.append(m.receipt)
             return
@@ -129,9 +147,20 @@ class Worker:
         self.in_hand[job.id] = InHand(job, [m.receipt], m.receives)
         self.pool.submit(job.id, {"latex": job.latex})
 
+    def accept_check(self, job: Job, m: Message) -> None:
+        key = CHECK + job.id
+        if key in self.in_hand:
+            self.in_hand[key].receipts.append(m.receipt)
+            return
+        self.in_hand[key] = InHand(job, [m.receipt], m.receives)
+        self.pool.submit(key, {"latex": job.latex, "proposal": job.proposal})
+
     def complete(self, result: JobResult) -> None:
         hand = self.in_hand.pop(result.job_id, None)
         if hand is None:
+            return
+        if result.job_id.startswith(CHECK):
+            self.complete_check(hand, result)
             return
         job = hand.job
         if not result.ok and retryable(result.error):
@@ -152,17 +181,112 @@ class Worker:
             for receipt in hand.receipts:
                 self.queue.retry_in(receipt, 0)
             return
+        ask_ai = False
         if result.ok and result.value is not None:
             value = {**result.value, "hash": job.problem_hash}
+            self.cite(value)
+            ask_ai = self.wants_ai(job, value)
+            if ask_ai:
+                value["more"], value["more_since"] = "pending", time.time()
             answer = Answer(True, value, None, result.ms)
         else:
             answer = Answer(False, None, result.error or "error", result.ms)
         self.save(job, answer)
+        if ask_ai and answer.value is not None:
+            self.request_ai(job, answer.value)
         for receipt in hand.receipts:
             self.queue.delete(receipt)
         log.info(
             "job %s %s in %.0f ms", job.id[:12], "ok" if answer.ok else answer.error, result.ms
         )
+
+    def wants_ai(self, job: Job, value: dict[str, Any]) -> bool:
+        return (
+            self.ai_queue is not None
+            and job.ai
+            and job.solver == self.solver
+            and value.get("kind") in PROPOSAL_KINDS
+            and not value.get("error")
+        )
+
+    def request_ai(self, job: Job, value: dict[str, Any]) -> None:
+        assert self.ai_queue is not None
+        req = AiRequest(
+            job=job.id,
+            latex=job.latex,
+            problem_hash=job.problem_hash,
+            solver=job.solver,
+            kind=str(value.get("kind", "")),
+            existing=[str(m.get("name", "")) for m in value.get("methods", [])],
+        )
+        try:
+            self.ai_queue.send(req.encode())
+        except Exception as exc:  # noqa: BLE001 - the SymPy methods are already saved
+            log.warning("job %s: AI request not sent: %s", job.id[:12], exc)
+            self.cache.amend(job.id, lambda b: {**b, "more": "done"})
+
+    def complete_check(self, hand: InHand, result: JobResult) -> None:
+        job = hand.job
+        if not result.ok and retryable(result.error) and hand.receives < self.settings.max_receives:
+            for receipt in hand.receipts:
+                self.queue.retry_in(receipt, 0)
+            return
+        checked = result.value if result.ok and isinstance(result.value, dict) else {}
+        if not result.ok:
+            log.warning("job %s: check failed: %s", job.id[:12], result.error)
+        sources = job.sources or []
+        added = 0
+
+        def merge(body: dict[str, Any]) -> dict[str, Any]:
+            nonlocal added
+            out = {k: v for k, v in body.items() if k != "more_since"}
+            methods = list(out.get("methods", []))
+            names = {str(m.get("name", "")).strip().lower() for m in methods}
+            ids = {m.get("id") for m in methods}
+            for m in checked.get("methods", []):
+                if m.get("id") in ids or str(m.get("name", "")).strip().lower() in names:
+                    continue
+                n = m.get("based_on")
+                if isinstance(n, int) and 1 <= n <= len(sources):
+                    m = {**m, "source": sources[n - 1]}
+                methods.append(m)
+                added += 1
+            seen = {r.get("id") for r in out.get("rejected", [])}
+            rejected = list(out.get("rejected", []))
+            for r in checked.get("rejected", []):
+                if r.get("id") not in seen:
+                    rejected.append({**r, "reason": f"suggested by AI; {r.get('reason', '')}"})
+            out["methods"], out["rejected"], out["more"] = methods, rejected, "done"
+            return out
+
+        self.cache.amend(job.id, merge)
+        for receipt in hand.receipts:
+            if not result.ok and hand.receives >= self.settings.max_receives:
+                continue  # left for SQS to move to the dead-letter queue
+            self.queue.delete(receipt)
+        log.info("job %s: %d AI methods passed the check in %.0f ms", job.id[:12], added, result.ms)
+
+    def cite(self, value: dict[str, Any]) -> None:
+        """Each SymPy method cites the textbook passage that teaches it, if there is one."""
+        table = self.citation_table()
+        if not table:
+            return
+        for m in value.get("methods", []):
+            source = citation_for(str(m.get("id", "")), table)
+            if source is not None:
+                m["source"] = source
+
+    def citation_table(self) -> dict[str, dict[str, str]]:
+        if self.citations is None:
+            return {}
+        now = time.monotonic()
+        if self._citations is None or now - self._citations[0] > CITATIONS_TTL_S:
+            try:
+                self._citations = (now, self.citations())
+            except Exception as exc:  # noqa: BLE001 - methods without citations are fine
+                log.warning("citations unavailable: %s", exc)
+                self._citations = (now, {})
+        return self._citations[1]
 
     def save(self, job: Job, answer: Answer) -> None:
         """Durable first: Postgres, then Redis (which the waiting API polls), then the
@@ -217,8 +341,23 @@ def main() -> None:
         solver_fingerprint(),
     )
     queue = connect(lambda: JobQueue(client("sqs"), settings.queue_name))
+    ai_queue = None
+    if os.environ.get("AI", "on") != "off":
+        ai_queue = connect(lambda: JobQueue(client("sqs"), settings.ai_queue_name))
     store = JobStore(client("dynamodb"), settings.table_name, settings.stale_s)
-    worker = Worker(queue, store, SolutionCache(status, db), db, pool, status, worker_id, settings)
+    citations = Corpus(db).citations if db is not None else None
+    worker = Worker(
+        queue,
+        store,
+        SolutionCache(status, db),
+        db,
+        pool,
+        status,
+        worker_id,
+        settings,
+        ai_queue,
+        citations,
+    )
 
     def stop(*_: object) -> None:
         worker.stopping = True

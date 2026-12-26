@@ -6,12 +6,15 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY packages/core/pyproject.toml packages/core/
 COPY packages/jobs/pyproject.toml packages/jobs/
+COPY packages/rag/pyproject.toml packages/rag/
 COPY packages/sandbox/pyproject.toml packages/sandbox/
+COPY services/ai/pyproject.toml services/ai/
 COPY services/api/pyproject.toml services/api/
 COPY services/worker/pyproject.toml services/worker/
 RUN uv sync --frozen --no-dev --package stepsolve-worker --no-install-workspace
 COPY packages/core packages/core
 COPY packages/jobs packages/jobs
+COPY packages/rag packages/rag
 COPY packages/sandbox packages/sandbox
 COPY services/worker services/worker
 RUN uv sync --frozen --no-dev --package stepsolve-worker --no-editable

@@ -82,7 +82,8 @@ resource "aws_iam_role_policy" "instance" {
       },
       {
         # The API sends jobs and checks the queue's depth; the worker receives, retries
-        # and deletes them. Only this queue: the dead-letter queue is left to people.
+        # and deletes them, and sends AI requests; the AI service receives those and
+        # sends check jobs. The dead-letter queue is left to people.
         Sid    = "SolveQueue"
         Effect = "Allow"
         Action = [
@@ -93,7 +94,7 @@ resource "aws_iam_role_policy" "instance" {
           "sqs:DeleteMessage",
           "sqs:ChangeMessageVisibility",
         ]
-        Resource = aws_sqs_queue.jobs.arn
+        Resource = [aws_sqs_queue.jobs.arn, aws_sqs_queue.ai.arn]
       },
       {
         Sid    = "JobState"
@@ -106,6 +107,33 @@ resource "aws_iam_role_policy" "instance" {
           "dynamodb:DescribeTable",
         ]
         Resource = aws_dynamodb_table.jobs.arn
+      },
+      {
+        # Phase 7: Claude Haiku 5.5 through Claude in Amazon Bedrock (the bedrock-mantle
+        # endpoint), which authorizes calls on the account's projects. The app names the
+        # model (LLM_MODEL) and caps its own spending; AWS Budgets watches the bill.
+        Sid      = "ProposeMethods"
+        Effect   = "Allow"
+        Action   = ["bedrock-mantle:CreateInference", "bedrock-mantle:Get*", "bedrock-mantle:List*"]
+        Resource = "arn:aws:bedrock-mantle:${var.region}:${local.account_id}:project/*"
+      },
+      {
+        # Accepting the model's terms through Bedrock on first use, as AWS's own
+        # AmazonBedrockMantleInferenceAccess policy allows, and only through Bedrock.
+        Sid      = "ModelSubscription"
+        Effect   = "Allow"
+        Action   = ["aws-marketplace:Subscribe", "aws-marketplace:ViewSubscriptions"]
+        Resource = "*"
+        Condition = {
+          StringEquals = { "aws:CalledViaLast" = "bedrock-mantle.amazonaws.com" }
+        }
+      },
+      {
+        # Embeddings for the textbook corpus and for each new problem: one model only.
+        Sid      = "Embed"
+        Effect   = "Allow"
+        Action   = "bedrock:InvokeModel"
+        Resource = "arn:aws:bedrock:${var.embed_region}::foundation-model/amazon.titan-embed-text-v2:0"
       },
     ]
   })

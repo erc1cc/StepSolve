@@ -166,3 +166,57 @@ test("the theme switch cycles auto, light and dark, and sticks", async ({ page }
   await page.reload();
   await expect(html).toHaveAttribute("data-theme", "dark");
 });
+
+test("AI methods join the cards once checked, each citing its textbook passage", async ({ page }) => {
+  const job = "c".repeat(64);
+  const source = {
+    book: "OpenStax Calculus Volume 2",
+    section: "3.1 Integration by Parts",
+    title: "Using Integration by Parts",
+    url: "https://openstax.org/books/calculus-volume-2/pages/3-1-integration-by-parts",
+    license: "CC BY-NC-SA 4.0",
+  };
+  const first = { ...SYSTEM, job, more: "pending" };
+  const ai = {
+    id: "ai_1",
+    name: "Add the equations",
+    when: "The $y$ terms have opposite signs.",
+    steps: [{ rule: "Add", why: "The $y$ terms cancel.", latex: "2x=4", note: null, checked: "solution sets" }],
+    step_count: 1,
+    answer: "x = 2,\\quad y = 1",
+    verified: true,
+    origin: "ai",
+    source,
+  };
+  await fakeApi(
+    page,
+    () => ({ status: 200, body: first }),
+    (call) =>
+      call < 2
+        ? { status: 200, body: first }
+        : { status: 200, body: { ...SYSTEM, job, more: "done", methods: [...SYSTEM.methods, ai] } },
+  );
+  await page.goto("/");
+  await ask(page, "x+y=3, x-y=1");
+  await expect(cards(page)).toHaveCount(4);
+  await expect(page.getByText("Finding more methods…")).toBeVisible();
+  await expect(cards(page)).toHaveCount(5, { timeout: 10_000 });
+  await expect(page.getByText("Finding more methods…")).toHaveCount(0);
+  const card = cards(page).nth(4);
+  await expect(card.getByText("Suggested by AI")).toBeVisible();
+  await expect(card.getByText("✓ Verified")).toBeVisible();
+  await expect(cards(page).nth(0)).toHaveAttribute("aria-current", "true"); // the pick stays
+  await card.click();
+  const link = page.locator(".walk .source a");
+  await expect(link).toHaveAttribute("href", source.url);
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(page.locator(".walk .source")).toContainText("Based on");
+  await expect(page.locator(".walk .source")).toContainText("CC BY-NC-SA 4.0");
+});
+
+test("when AI suggestions are paused, the page says so", async ({ page }) => {
+  await fakeApi(page, () => ({ status: 200, body: { ...SYSTEM, more: "off" } }));
+  await page.goto("/");
+  await ask(page, "x+y=3, x-y=1");
+  await expect(page.getByText("AI suggestions are paused for the rest of the month.")).toBeVisible();
+});

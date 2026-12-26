@@ -327,6 +327,22 @@ math-field.field::part(virtual-keyboard-toggle) { color: var(--muted); }
   color: var(--ink-2);
 }
 .badge-ok { color: var(--got); background: var(--got-bg); border-color: transparent; }
+.badge-ai { border-style: dashed; }
+
+/* AI methods on the way, or paused */
+.more-note { margin: 10px 0 0; min-height: 18px; font-size: 12px; color: var(--muted); }
+.more-pending { display: inline-flex; align-items: center; gap: 8px; }
+.more-pending .dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--ink-2);
+  animation: pulse 1.2s var(--ease) infinite;
+}
+
+/* The textbook passage a method cites */
+.source { margin: 0 0 14px; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); }
+.source a { color: inherit; text-decoration: underline; text-decoration-color: var(--hair-2); text-underline-offset: 3px; }
+.source a:hover { text-decoration-color: var(--ink); }
+.source .eyebrow { margin-right: 4px; }
+.source .mono { font-size: 10.5px; margin-left: 4px; }
 
 /* Walkthrough */
 .walk { min-width: 0; }
@@ -429,7 +445,7 @@ math-field.field::part(virtual-keyboard-toggle) { color: var(--muted); }
 
 @media (prefers-reduced-motion: reduce) {
   .result, .step { animation: none; }
-  .skeleton, .pulse { animation: none; }
+  .skeleton, .pulse, .more-pending .dot { animation: none; }
   .progress i, .switch-track::after, body { transition: none; }
 }
 

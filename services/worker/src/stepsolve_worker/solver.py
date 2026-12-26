@@ -1,4 +1,4 @@
-"""What runs inside a sandboxed worker: parse, then solve."""
+"""What runs inside a sandboxed worker: parse, then solve (or check proposed methods)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from typing import Any
 
 from stepsolve_core import ParseError, parse
 from stepsolve_core.solve import solve
+from stepsolve_core.solve.proposal import check_proposal
 
 # Solved once in the supervisor before it forks, so every worker starts with SymPy and
 # the solver modules imported and their caches warm (shared copy-on-write).
@@ -24,6 +25,11 @@ def handle(payload: dict[str, Any]) -> dict[str, Any]:
     latex = payload.get("latex")
     if not isinstance(latex, str):
         return {"error": "no problem given", "methods": []}
+    if "proposal" in payload:  # phase 7: check a model's methods for this problem
+        try:
+            return check_proposal(latex, payload["proposal"])
+        except ParseError as err:
+            return {"error": err.message, "methods": [], "rejected": []}
     try:
         tree = parse(latex)
     except ParseError as err:
@@ -34,3 +40,4 @@ def handle(payload: dict[str, Any]) -> dict[str, Any]:
 def warm() -> None:
     for latex in WARM_UP:
         handle({"latex": latex})
+    handle({"latex": WARM_UP[0], "proposal": {"methods": []}})

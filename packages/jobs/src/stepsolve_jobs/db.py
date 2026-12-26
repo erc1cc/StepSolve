@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import psycopg
@@ -32,6 +34,48 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX solutions_problem_hash ON solutions (problem_hash);
     """,
+    # Phase 7: the textbook corpus (RAG), proposed methods, and model spending.
+    """
+    CREATE EXTENSION IF NOT EXISTS vector;
+    CREATE TABLE corpus_versions (
+        version    text PRIMARY KEY,           -- hash of the sources, parsers and embedder
+        chunks     int NOT NULL,
+        loaded_at  timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE corpus_chunks (
+        id         text PRIMARY KEY,           -- hash of the book, place and text
+        version    text NOT NULL REFERENCES corpus_versions ON DELETE CASCADE,
+        book       text NOT NULL,              -- e.g. "OpenStax Calculus Volume 2"
+        section    text NOT NULL,              -- e.g. "3.1 Integration by Parts"
+        title      text NOT NULL,              -- example title, or the section's
+        role       text NOT NULL,              -- example | rule | text
+        topics     text[] NOT NULL,            -- problem kinds it is about
+        techniques text[] NOT NULL,            -- method ids it teaches
+        url        text NOT NULL,
+        license    text NOT NULL,
+        body       text NOT NULL,              -- plain text, math as $LaTeX$
+        embedding  vector(512) NOT NULL
+    );
+    CREATE INDEX corpus_chunks_embedding ON corpus_chunks
+        USING hnsw (embedding vector_cosine_ops);
+    CREATE INDEX corpus_chunks_topics ON corpus_chunks USING gin (topics);
+    CREATE TABLE ai_proposals (
+        problem_key text NOT NULL,             -- stepsolve_core.jobs.problem_key
+        prompt      text NOT NULL,             -- prompt version: a new prompt asks again
+        model       text NOT NULL,
+        proposal    jsonb NOT NULL,            -- as the model wrote it, unchecked
+        sources     jsonb NOT NULL,            -- the passages it was shown
+        created_at  timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (problem_key, prompt)
+    );
+    CREATE TABLE llm_spend (
+        month         text PRIMARY KEY,        -- "2027-01", UTC
+        usd           numeric(12, 6) NOT NULL DEFAULT 0,
+        calls         int NOT NULL DEFAULT 0,
+        input_tokens  bigint NOT NULL DEFAULT 0,
+        output_tokens bigint NOT NULL DEFAULT 0
+    );
+    """,
 )
 MIGRATION_LOCK = 5_210_001  # pg_advisory_lock id: one migrator at a time
 
@@ -50,6 +94,10 @@ class Database:
             )
         return self._conn
 
+    def run(self, sql: str, params: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+        """One statement, autocommitted; its rows if it returns any."""
+        return self._run(sql, params)
+
     def _run(self, sql: str, params: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
         with self._lock:
             try:
@@ -58,6 +106,19 @@ class Database:
             except psycopg.Error:
                 if self._conn is not None:
                     self._conn.close()
+                self._conn = None
+                raise
+
+    @contextmanager
+    def transaction(self) -> Iterator[psycopg.Connection[Any]]:
+        """Several statements that succeed or fail together."""
+        with self._lock:
+            conn = self._connection()
+            try:
+                with conn.transaction():
+                    yield conn
+            except psycopg.Error:
+                conn.close()
                 self._conn = None
                 raise
 
@@ -106,6 +167,9 @@ class Database:
             return None
         body, ms = rows[0]
         return dict(body), float(ms)
+
+    def update_solution(self, key: str, body: dict[str, Any]) -> None:
+        self._run("UPDATE solutions SET body = %s WHERE key = %s", (Jsonb(body), key))
 
     def ping(self) -> None:
         self._run("SELECT 1")

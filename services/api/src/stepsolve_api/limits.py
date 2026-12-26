@@ -1,4 +1,5 @@
-"""Per-IP rate limits in Redis: a fixed one-minute window per client and route.
+"""Per-IP rate limits in Redis: a fixed window (a minute, or an hour for AI requests)
+per client and route.
 
 Fixed windows let a client send up to twice the limit across a window boundary; for
 keeping one visitor from flooding a small server, that is close enough and costs one
@@ -32,21 +33,21 @@ class RateLimiter:
         self.redis = client
         self.clock = clock
 
-    def check(self, route: str, ip: str, limit: int) -> Verdict:
+    def check(self, route: str, ip: str, limit: int, window_s: int = WINDOW_S) -> Verdict:
         now = self.clock()
-        window = int(now // WINDOW_S)
+        window = int(now // window_s)
         key = f"rl:{route}:{ip}:{window}"
         try:
             pipe = self.redis.pipeline()
             pipe.incr(key)
-            pipe.expire(key, WINDOW_S + 5)
+            pipe.expire(key, window_s + 5)
             count = int(pipe.execute()[0])
         except redis.RedisError as exc:  # fail open: a Redis blip shouldn't stop solving
             log.warning("rate limit check failed: %s", exc)
             return Verdict(True, 0)
         if count <= limit:
             return Verdict(True, 0)
-        return Verdict(False, max(1, int((window + 1) * WINDOW_S - now)))
+        return Verdict(False, max(1, int((window + 1) * window_s - now)))
 
 
 def client_ip(request: Request, behind_cloudfront: bool) -> str:

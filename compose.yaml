@@ -69,8 +69,30 @@ services:
       DATABASE_URL: postgresql://stepsolve:stepsolve@postgres:5432/stepsolve
       REDIS_URL: redis://redis:6379/0
       RATE_LIMIT_SOLVE: "2000" # make bench sends ~180 solves a minute; production keeps 30
+      RATE_LIMIT_AI: "2000" # the fake model is free; production allows 10 an hour
     ports:
       - "8000:8000"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      queues: { condition: service_completed_successfully }
+
+  # Phase 7: textbook retrieval and model-proposed methods. Locally a fake model and a
+  # hashing embedder over two bundled textbook files, so it runs offline and costs
+  # nothing; production uses Claude Haiku 5.5 and Titan embeddings on Bedrock over the
+  # full chapters (deploy/compose.prod.yaml).
+  ai:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    command: ["python", "-m", "stepsolve_ai.main"]
+    environment:
+      <<: *local-aws
+      DATABASE_URL: postgresql://stepsolve:stepsolve@postgres:5432/stepsolve
+      REDIS_URL: redis://redis:6379/0
+      LLM: fake
+      EMBEDDER: hash
+      CORPUS: sample
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }

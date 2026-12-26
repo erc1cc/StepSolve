@@ -39,6 +39,9 @@ class LocalAws:
     def queue(self) -> JobQueue:
         return JobQueue(self.sqs, self.settings.queue_name)
 
+    def ai_queue(self) -> JobQueue:
+        return JobQueue(self.sqs, self.settings.ai_queue_name)
+
     def dlq(self) -> JobQueue:
         return JobQueue(self.sqs, self.settings.dlq_name)
 
@@ -61,6 +64,7 @@ def local_aws(
     settings = replace(
         Settings(),
         queue_name=f"test-jobs-{suffix}",
+        ai_queue_name=f"test-ai-{suffix}",
         table_name=f"test-jobs-{suffix}",
         visibility_s=visibility_s,
         max_receives=max_receives,
@@ -84,7 +88,7 @@ def local_aws(
             ensure_table(dynamodb, settings)
             yield LocalAws(settings, sqs, dynamodb, bool(endpoint))
             if endpoint:  # moto forgets everything on exit; the stand-ins don't
-                for name in (settings.queue_name, settings.dlq_name):
+                for name in (settings.queue_name, settings.ai_queue_name, settings.dlq_name):
                     sqs.delete_queue(QueueUrl=sqs.get_queue_url(QueueName=name)["QueueUrl"])
                 dynamodb.delete_table(TableName=settings.table_name)
         finally:

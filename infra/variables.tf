@@ -53,3 +53,9 @@ variable "hosted_zone_name" {
   type        = string
   default     = ""
 }
+
+variable "embed_region" {
+  description = "Region for Amazon Titan Text Embeddings V2 (phase 7). AWS documents it in us-east-1; a cross-region call adds only a few ms."
+  type        = string
+  default     = "us-east-1"
+}

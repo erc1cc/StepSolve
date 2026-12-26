@@ -34,6 +34,9 @@ class Settings:
     # (every delivery failed); the next request for it starts over.
     stale_s: int = 120
     max_receives: int = 3  # deliveries before SQS moves a job to the dead-letter queue
+    # Phase 7: requests for model-proposed methods. Its dead letters share the jobs DLQ.
+    ai_queue_name: str = "stepsolve-ai"
+    ai_visibility_s: int = 90  # a request can wait out a slow model call and a retry
 
     @staticmethod
     def from_env() -> Settings:
@@ -44,6 +47,8 @@ class Settings:
             visibility_s=int(env("JOB_VISIBILITY_S", "30")),
             stale_s=int(env("JOB_STALE_S", "120")),
             max_receives=int(env("JOB_MAX_RECEIVES", "3")),
+            ai_queue_name=env("AI_QUEUE_NAME", "stepsolve-ai"),
+            ai_visibility_s=int(env("AI_VISIBILITY_S", "90")),
         )
 
     @property

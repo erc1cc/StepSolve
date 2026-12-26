@@ -66,7 +66,7 @@ export function Result({ value, mode, onMode, tryFirst, onTryFirst }: Props) {
         <p className="muted">No step-by-step method covers this one yet, so only the answer is shown.</p>
       ) : (
         <div className="body">
-          <MethodCards methods={value.methods} picked={picked} onPick={setPicked} />
+          <MethodCards methods={value.methods} picked={picked} onPick={setPicked} more={value.more} />
           {method && (
             <Walkthrough
               key={picked}

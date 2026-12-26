@@ -23,10 +23,12 @@ class FakeJobs:
         self.result = result
         self.source = source
         self.submitted: list[Job] = []
+        self.ai_asked: list[bool | None] = []
         self.statuses: dict[str, Any] = {}
 
-    def submit(self, job: Job) -> Progress:
+    def submit(self, job: Job, ai: Any = None) -> Progress:
         self.submitted.append(job)
+        self.ai_asked.append(ai() if ai is not None else None)
         if isinstance(self.result, Exception):
             raise self.result
         return Progress(job.id, self.result, self.source if self.result else "queued")
@@ -153,3 +155,32 @@ def test_solving_is_rate_limited_per_ip() -> None:
     blocked = client.post("/api/solve", json={"latex": "x+1"})
     assert blocked.json()["error"] == "rate_limited" and int(blocked.headers["retry-after"]) > 0
     assert len(jobs.submitted) == 3
+
+
+def test_ai_is_offered_for_proposal_kinds_within_the_hourly_allowance() -> None:
+    jobs = FakeJobs(Answer(True, SOLVED, None, 1.0))
+    limiter = RateLimiter(CountingRedis(), clock=lambda: 120.0)
+    client = app_with(jobs, limiter=limiter, limits=Limits(solve=30, poll=100, ai=2))
+    for latex in (r"\int x\,dx", r"\int x^2\,dx", r"\int x^3\,dx"):
+        client.post("/api/solve", json={"latex": latex})
+    assert jobs.ai_asked == [True, True, False]
+    client.post("/api/solve", json={"latex": r"\det\begin{pmatrix}1&2\\3&4\end{pmatrix}"})
+    assert jobs.ai_asked[-1] is None  # determinants take no proposals
+
+
+def test_ai_can_be_switched_off(monkeypatch: Any) -> None:
+    monkeypatch.setenv("AI", "off")
+    jobs = FakeJobs(Answer(True, SOLVED, None, 1.0))
+    app_with(jobs).post("/api/solve", json={"latex": r"\int x\,dx"})
+    assert jobs.ai_asked == [None]
+
+
+def test_a_solution_waiting_too_long_for_ai_methods_says_done() -> None:
+    import time  # noqa: PLC0415
+
+    fresh = {**SOLVED, "more": "pending", "more_since": time.time()}
+    stale = {**SOLVED, "more": "pending", "more_since": time.time() - 600}
+    for value, expected in ((fresh, "pending"), (stale, "done")):
+        jobs = FakeJobs(Answer(True, value, None, 1.0))
+        body = app_with(jobs).post("/api/solve", json={"latex": r"\frac{d}{dx} x^2"}).json()
+        assert body["more"] == expected and "more_since" not in body

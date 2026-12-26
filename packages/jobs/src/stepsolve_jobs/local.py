@@ -1,5 +1,5 @@
-"""Create the queue, its dead-letter queue and the jobs table on the local stand-ins
-(ElasticMQ, DynamoDB Local) or on moto in tests. Safe to run again.
+"""Create the queues (jobs, AI requests), their dead-letter queue and the jobs table on
+the local stand-ins (ElasticMQ, DynamoDB Local) or on moto in tests. Safe to run again.
 
 In AWS, Terraform creates these (infra/queue.tf) with the same settings; this exists so
 `make up` needs no AWS account. Run: python -m stepsolve_jobs.local
@@ -23,15 +23,15 @@ def ensure_queues(sqs: Any, s: Settings) -> str:
     dlq_arn = sqs.get_queue_attributes(QueueUrl=dlq_url, AttributeNames=["QueueArn"])["Attributes"][
         "QueueArn"
     ]
+    redrive = json.dumps({"deadLetterTargetArn": dlq_arn, "maxReceiveCount": str(s.max_receives)})
     url: str = sqs.create_queue(
         QueueName=s.queue_name,
-        Attributes={
-            "VisibilityTimeout": str(s.visibility_s),
-            "RedrivePolicy": json.dumps(
-                {"deadLetterTargetArn": dlq_arn, "maxReceiveCount": str(s.max_receives)}
-            ),
-        },
+        Attributes={"VisibilityTimeout": str(s.visibility_s), "RedrivePolicy": redrive},
     )["QueueUrl"]
+    sqs.create_queue(
+        QueueName=s.ai_queue_name,
+        Attributes={"VisibilityTimeout": str(s.ai_visibility_s), "RedrivePolicy": redrive},
+    )
     return url
 
 
@@ -71,7 +71,7 @@ def main() -> int:
             if attempt == 29:
                 raise
             time.sleep(1)
-    print(f"queues {s.queue_name}, {s.dlq_name} and table {s.table_name} ready")
+    print(f"queues {s.queue_name}, {s.ai_queue_name}, {s.dlq_name}; table {s.table_name} ready")
     return 0
 
 

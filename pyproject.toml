@@ -11,7 +11,9 @@ package = false
 members = [
     "packages/core",
     "packages/jobs",
+    "packages/rag",
     "packages/sandbox",
+    "services/ai",
     "services/api",
     "services/worker",
 ]
@@ -37,11 +39,11 @@ ignore = ["S101"]
 [tool.mypy]
 python_version = "3.13"
 strict = true
-mypy_path = ["packages/core/src", "packages/jobs/src", "packages/sandbox/src", "services/api/src", "services/worker/src"]
+mypy_path = ["packages/core/src", "packages/jobs/src", "packages/rag/src", "packages/sandbox/src", "services/ai/src", "services/api/src", "services/worker/src"]
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["sympy", "sympy.*", "boto3", "boto3.*", "botocore", "botocore.*", "moto", "moto.*"]
+module = ["sympy", "sympy.*", "boto3", "boto3.*", "botocore", "botocore.*", "moto", "moto.*", "defusedxml", "defusedxml.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -52,7 +54,9 @@ disallow_untyped_defs = false
 testpaths = [
     "packages/core/tests",
     "packages/jobs/tests",
+    "packages/rag/tests",
     "packages/sandbox/tests",
+    "services/ai/tests",
     "services/api/tests",
     "services/worker/tests",
 ]
@@ -65,4 +69,4 @@ filterwarnings = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["stepsolve_core", "stepsolve_jobs", "stepsolve_sandbox", "stepsolve_api", "stepsolve_worker"]
+known-first-party = ["stepsolve_core", "stepsolve_jobs", "stepsolve_rag", "stepsolve_sandbox", "stepsolve_ai", "stepsolve_api", "stepsolve_worker"]

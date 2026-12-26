@@ -7,12 +7,14 @@ dependencies = [
     "redis>=5.2",
     "stepsolve-core",
     "stepsolve-jobs",
+    "stepsolve-rag",
     "stepsolve-sandbox",
 ]
 
 [tool.uv.sources]
 stepsolve-core = { workspace = true }
 stepsolve-jobs = { workspace = true }
+stepsolve-rag = { workspace = true }
 stepsolve-sandbox = { workspace = true }
 
 [build-system]

@@ -52,7 +52,7 @@ for i in $(seq 1 60); do
   if [ "$i" = 60 ]; then
     echo "not ready after 120s" >&2
     docker compose -f compose.prod.yaml ps >&2
-    docker compose -f compose.prod.yaml logs --tail 50 api worker >&2
+    docker compose -f compose.prod.yaml logs --tail 50 api worker ai >&2
     exit 1
   fi
   sleep 2

@@ -14,6 +14,8 @@ browser ──HTTPS──> CloudFront ─┬─ /*      ─> S3 bucket (the web 
                                     API ─> SQS stepsolve-jobs ─> worker
                                            (dead letters ─> stepsolve-jobs-dlq ─> email)
                                     job state ─> DynamoDB stepsolve-jobs
+                         worker ─> SQS stepsolve-ai ─> AI service ─> Bedrock: Claude Haiku 5.5
+                                    (check jobs back to the worker)   and Titan embeddings
 GitHub Actions ──OIDC──> ECR (images), S3, SSM Run Command (deploys)
 ```
 
@@ -42,7 +44,10 @@ GitHub Actions ──OIDC──> ECR (images), S3, SSM Run Command (deploys)
 | 12 GiB gp3 disk | ~$0.96 | ~$0.96 |
 | ECR, S3, SSM, CloudFront at portfolio traffic | ~$0.20 | ~$0.20 |
 | SQS, DynamoDB, CloudWatch alarm, SNS email (phase 5) | < $0.10 | < $0.10 |
-| **Total** | **≈ $7** | **≈ $11** |
+| Bedrock: Claude Haiku 5.5 and Titan embeddings (phase 7) | cents; **the app stops at $5** | same |
+| **Total** | **≈ $7** + AI | **≈ $11** + AI |
+
+**AI spending.** Each new problem costs about a tenth of a cent with Haiku 5.5, and a problem asked again costs nothing, so at portfolio traffic expect cents a month. The app itself refuses new model calls once the month's spending reaches `LLM_MONTHLY_CAP_USD` (`deploy/compose.prod.yaml`, $5), and only then. Lower it if you want the hard ceiling closer to your budget.
 
 **Why Spot is the default.** It costs about a third of on-demand. If AWS needs the capacity back, the server stops and starts again later, keeping its disk and address. The site is down in between, which is fine for a portfolio. To switch, set `use_spot = false` in `terraform.tfvars` and run `terraform apply` again (it replaces the instance).
 
@@ -202,6 +207,42 @@ The worker's logs on the server show the crash. After fixing it, empty the queue
 
 Only the web app changes, so there is nothing to apply in AWS. Push to `main` and Deploy uploads the new build to S3 and refreshes CloudFront. The smoke test still checks that the page loads and a problem solves. Saved settings (theme, "try it first", recent problems) live in each visitor's browser, not on the server.
 
+## Phase 7: textbook search and AI-suggested methods
+
+**What's new on AWS:**
+- an SQS queue, `stepsolve-ai`, whose failures go to the existing dead-letter queue (and so to the same alarm);
+- server permissions to call one Claude model through Bedrock and one embedding model;
+- a new container, `ai`, from the same image as the API. Nothing new to build or store.
+
+**1. Turn on the two models** (once, as the account's admin):
+1. Open the Bedrock console in **us-east-2**, go to **Model access**, and check that **Claude Haiku 5.5** (Anthropic) has access. If it doesn't, request it. Anthropic models ask for a short use-case form the first time.
+2. Switch the console to **us-east-1** and do the same for **Titan Text Embeddings V2** (Amazon). AWS's region list for it varies between its own pages, so the app calls it in us-east-1 (`embed_region` in `infra/variables.tf`).
+
+**2. Apply**, after CI passes on your branch and before you merge:
+```sh
+cd infra
+terraform plan    # expect: 1 to add, 3 to change, 0 to destroy
+terraform apply
+```
+The 1 to add is the `stepsolve-ai` queue. The 3 to change are the server's permissions, the dead-letter queue's list of sources, and the alarm's description. If the plan shows anything to destroy or replace, stop and look before applying.
+
+**3. Merge and push.** Deploy starts the new `ai` container. On its first start it downloads the pinned textbook chapters (about 6 MB) and embeds them, a minute or two; later starts skip that. Watch it from a shell on the server:
+```sh
+docker compose -f compose.prod.yaml logs -f ai
+```
+Look for `ai service: model anthropic.claude-haiku-5-5, embedder titan-v2-512, monthly cap $5`, then `corpus <version>: 806 passages loaded in <seconds> s`.
+
+**4. Try it.** Solve a new problem, such as `\int x^2 e^x\,dx`. The SymPy methods appear as before; a few seconds later "Finding more methods…" turns into one or two extra cards marked **Suggested by AI**, if the model's methods passed the check. Methods that didn't pass appear under "Methods that didn't apply". Each method links to the textbook section it follows.
+
+**See what the AI has cost this month:**
+```sh
+docker compose -f compose.prod.yaml exec postgres psql -U stepsolve -c "SELECT * FROM llm_spend"
+```
+
+**Optional: measure the model** from your laptop with your own AWS credentials (it calls Bedrock directly, about $0.10 for all 65 problems, and asks first): `make llm-eval`. It prints how many proposed methods pass the check, why the rest failed, and the cost.
+
+**Settings.** Under `ai` in `deploy/compose.prod.yaml`: `LLM_MONTHLY_CAP_USD`, `LLM_MODEL` and `LLM_EFFORT` (`low`, `medium` or `high`; add it to change from `medium`). On the API, `RATE_LIMIT_AI` is how many new problems per visitor per hour may ask the model (10 unless you add it under `api`).
+
 ## Day to day
 
 **Roll back.** Go to **Actions → Deploy → Run workflow** and enter an older commit SHA. Its images are still in ECR (the last 10 are kept), so the run only restarts them.
@@ -212,7 +253,7 @@ aws ssm start-session --target "$(terraform -chdir=infra output -raw instance_id
 sudo -i
 cd /opt/stepsolve
 docker compose -f compose.prod.yaml ps
-docker compose -f compose.prod.yaml logs -f --tail 100 api worker
+docker compose -f compose.prod.yaml logs -f --tail 100 api worker ai
 ```
 
 **Check sandbox health from anywhere:** `curl -s <site_url>/api/sandbox | jq`
@@ -249,6 +290,9 @@ cd bootstrap && terraform destroy   # only if you're done for good; the bucket m
 | `queue` or `jobs table` failed with `AccessDenied` or `NonExistentQueue` | `terraform apply` hasn't run for phase 5 yet, or it ran in another region. |
 | Solving answers 503 "The solver is busy" | More than 50 jobs are waiting. That shouldn't happen at portfolio traffic; check that the worker is running (`docker compose -f compose.prod.yaml ps`). |
 | A budget alert | Open **Billing → Cost Explorer** and group by service. The usual surprise is a second public IPv4 address or a forgotten resource. |
+| No AI cards ever appear, and `logs ai` says `model gave nothing usable: PermissionDeniedError` or `AccessDenied` | Claude Haiku 5.5 hasn't been granted in Bedrock's **Model access** in us-east-2, or `terraform apply` hasn't run for phase 7. |
+| `logs ai` says `corpus load failed` | The server couldn't reach GitHub or GitLab to download the books, or Titan Text Embeddings V2 isn't granted in us-east-1. It retries five times, then runs without textbook passages until its next restart. |
+| The page says "AI suggestions are paused for the rest of the month" | The month's AI spending reached `LLM_MONTHLY_CAP_USD`. Check `SELECT * FROM llm_spend`; it resets on the 1st (UTC). |
 
 ## Sources for the prices above
 
@@ -257,3 +301,5 @@ cd bootstrap && terraform destroy   # only if you're done for good; the bucket m
 - [AWS Free Tier: $100 + up to $100 in credits, 6-month Free plan](https://aws.amazon.com/about-aws/whats-new/2025/07/aws-free-tier-credits-month-free-plan)
 - [SQS pricing: the first million requests a month are free](https://aws.amazon.com/sqs/pricing/); an idle worker uses about a quarter of that with its 10-second long polls.
 - [DynamoDB on-demand pricing](https://aws.amazon.com/dynamodb/pricing/on-demand): billed per request; a solve is about four small writes and reads, so hundreds of solves a month cost well under a cent.
+- [Amazon Bedrock pricing](https://aws.amazon.com/bedrock/pricing/) for Claude Haiku 5.5 and Titan Text Embeddings V2. Anthropic lists Haiku 5.5 at $0.10 per million input tokens and $0.50 per million output tokens; the app's spending record assumes 10% more (Bedrock's regional-endpoint premium) unless you set `LLM_USD_PER_MTOK_IN` and `LLM_USD_PER_MTOK_OUT`.
+- [Claude in Amazon Bedrock](https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock): the `bedrock-mantle` endpoint, model IDs and regions.

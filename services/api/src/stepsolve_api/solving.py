@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from stepsolve_jobs.cache import SolutionCache
@@ -48,7 +48,7 @@ class Progress:
 
 
 class Jobs(Protocol):
-    def submit(self, job: Job) -> Progress: ...
+    def submit(self, job: Job, ai: Callable[[], bool] | None = None) -> Progress: ...
     def status(self, job_id: str) -> Progress: ...
 
 
@@ -69,12 +69,16 @@ class JobService:
         self.max_queue = max_queue
         self.sleep = sleep
 
-    def submit(self, job: Job) -> Progress:
+    def submit(self, job: Job, ai: Callable[[], bool] | None = None) -> Progress:
+        """``ai`` is asked, only on a cache miss, whether this new job may ask a model
+        for more methods (phase 7: it spends the visitor's hourly allowance)."""
         hit = self.cache.get(job.id)
         if hit is not None:
             return Progress(job.id, hit[0], hit[1])
         if self.queue.depth() >= self.max_queue:
             raise Busy
+        if ai is not None and ai():
+            job = replace(job, ai=True)
         if self.store.create(job):
             try:
                 self.queue.send(job.encode())
@@ -131,8 +135,8 @@ class LazyJobs:
                 raise Unavailable from exc
         return self._jobs
 
-    def submit(self, job: Job) -> Progress:
-        return self.get().submit(job)
+    def submit(self, job: Job, ai: Callable[[], bool] | None = None) -> Progress:
+        return self.get().submit(job, ai)
 
     def status(self, job_id: str) -> Progress:
         return self.get().status(job_id)

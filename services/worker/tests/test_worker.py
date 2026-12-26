@@ -15,7 +15,7 @@ import pytest
 from stepsolve_core import canonicalize, parse
 from stepsolve_core.jobs import solution_key, solver_fingerprint
 from stepsolve_jobs.cache import MISMATCH_TTL_S, SolutionCache, cache_key
-from stepsolve_jobs.contract import Answer, Job, State
+from stepsolve_jobs.contract import AiRequest, Answer, Job, State
 from stepsolve_jobs.store import JobStore
 from stepsolve_jobs.testing import LocalAws, local_aws
 from stepsolve_sandbox import Limits, Pool
@@ -26,13 +26,16 @@ from stepsolve_worker.solver import handle
 class FakeRedis:
     def __init__(self) -> None:
         self.kv: dict[str, Any] = {}
-        self.ttl: dict[str, int] = {}
+        self.ttls: dict[str, int] = {}
 
     def get(self, key: str) -> Any:
         return self.kv.get(key)
 
     def set(self, key: str, value: Any, ex: int) -> None:
-        self.kv[key], self.ttl[key] = value, ex
+        self.kv[key], self.ttls[key] = value, ex
+
+    def ttl(self, key: str) -> int:
+        return self.ttls.get(key, -2)
 
 
 class RecordingDb:
@@ -55,13 +58,14 @@ def hang(payload: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
-def job_for(latex: str, solver: str | None = None) -> Job:
+def job_for(latex: str, solver: str | None = None, ai: bool = False) -> Job:
     tree = parse(latex)
     return Job(
         id=solution_key(tree),
         latex=latex,
         problem_hash=canonicalize(tree).hash,
         solver=solver or solver_fingerprint(),
+        ai=ai,
     )
 
 
@@ -81,6 +85,8 @@ class Rig:
         name: str,
         handler: Callable[[dict[str, Any]], dict[str, Any]] = handle,
         wall_s: float = 20,
+        ai: bool = False,
+        citations: Any = None,
     ) -> Worker:
         pool = Pool(handler, size=1, limits=Limits(wall_seconds=wall_s))
         pool.start()
@@ -95,6 +101,8 @@ class Rig:
             self.redis,
             name,
             self.aws.settings,
+            self.aws.ai_queue() if ai else None,
+            citations,
         )
 
     def submit(self, job: Job) -> None:
@@ -233,5 +241,86 @@ def test_an_answer_from_another_solver_version_is_kept_only_briefly(rig: Rig) ->
     rig.submit(job)
     w = rig.worker("w1")
     rig.run_until(finished(rig, job), w)
-    assert rig.redis.ttl[cache_key(job.id)] == MISMATCH_TTL_S
+    assert rig.redis.ttls[cache_key(job.id)] == MISMATCH_TTL_S
     assert rig.db.saved == []
+
+
+# -- phase 7: AI requests, check jobs, citations ----------------------------------------
+
+BY_PARTS = {
+    "book": "OpenStax Calculus Volume 2",
+    "section": "3.1 Integration by Parts",
+    "title": "Integration by Parts",
+    "url": "https://openstax.org/x",
+    "license": "L",
+}
+
+
+def ai_method(name: str, latex: str, based_on: int) -> dict[str, Any]:
+    step = {"rule": "Step", "why": "", "latex": latex, "relation": "equal"}
+    return {"name": name, "when": "Sometimes.", "based_on": based_on, "steps": [step]}
+
+
+def stored(rig: Rig, job: Job) -> dict[str, Any]:
+    answer = Answer.decode(rig.redis.kv[cache_key(job.id)])
+    assert answer.value is not None
+    return answer.value
+
+
+def test_a_solve_that_asks_for_ai_is_pending_and_sends_a_request(rig: Rig) -> None:
+    job = job_for(r"\int x e^x\,dx", ai=True)
+    rig.submit(job)
+    w = rig.worker("w1", ai=True, citations=lambda: {"by_parts": BY_PARTS})
+    rig.run_until(finished(rig, job), w)
+    value = stored(rig, job)
+    assert value["more"] == "pending" and value["more_since"] > 0
+    by_parts = next(m for m in value["methods"] if m["id"] == "by_parts")
+    assert by_parts["source"] == BY_PARTS
+    (body,) = rig.aws.drain(rig.aws.ai_queue())
+    req = AiRequest.decode(body)
+    assert req.job == job.id and req.kind == "indefinite_integral"
+    assert "Integration by parts" in req.existing
+
+
+@pytest.mark.parametrize(
+    ("latex", "ai"),
+    [(r"\int x e^x\,dx", False), (r"\det\begin{pmatrix}1&2\\3&4\end{pmatrix}", True)],
+)
+def test_no_request_without_the_flag_or_for_other_kinds(rig: Rig, latex: str, ai: bool) -> None:
+    job = job_for(latex, ai=ai)
+    rig.submit(job)
+    w = rig.worker("w1", ai=True)
+    rig.run_until(finished(rig, job), w)
+    assert "more" not in stored(rig, job)
+    assert rig.aws.drain(rig.aws.ai_queue()) == []
+
+
+def test_a_check_adds_the_methods_that_pass_once(rig: Rig) -> None:
+    job = job_for(r"\int x e^x\,dx", ai=True)
+    rig.submit(job)
+    w = rig.worker("w1", ai=True)
+    rig.run_until(finished(rig, job), w)
+    before = len(stored(rig, job)["methods"])
+    good = ai_method("Tabular integration", "x e^x - e^x", 1)
+    bad = ai_method("Wrong", "x e^x", 0)
+    check = Job(
+        job.id,
+        job.latex,
+        job.problem_hash,
+        job.solver,
+        task="check",
+        proposal={"methods": [good, bad]},
+        sources=[BY_PARTS],
+    )
+    rig.queue.send(check.encode())
+    rig.queue.send(check.encode())  # delivered twice
+    rig.run_until(lambda: stored(rig, job).get("more") == "done", w)
+    for _ in range(3):
+        w.step(idle_wait_s=1)
+    value = stored(rig, job)
+    ai = [m for m in value["methods"] if m.get("origin") == "ai"]
+    assert len(value["methods"]) == before + 1 and len(ai) == 1
+    assert ai[0]["name"] == "Tabular integration" and ai[0]["source"] == BY_PARTS
+    assert "more_since" not in value
+    assert any(r["reason"].startswith("suggested by AI") for r in value["rejected"])
+    assert rig.aws.drain(rig.queue, 1) == []

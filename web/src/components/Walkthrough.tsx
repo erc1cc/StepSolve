@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef } from "react";
-import type { Method } from "../api";
+import type { Citation, Method } from "../api";
 import { Prose, speakProse, Tex } from "../Math";
 import { checkLabel, plural } from "../methods";
 import {
@@ -108,6 +108,8 @@ export function Walkthrough({ method, mode, onMode, tryFirst, onTryFirst }: Prop
         </label>
       </header>
 
+      {method.source && <Source source={method.source} ai={method.origin === "ai"} />}
+
       <ol className="steps" ref={list}>
         {method.steps.map((s, i) => {
           if (!isVisible(w, i)) return null;
@@ -190,5 +192,19 @@ export function Walkthrough({ method, mode, onMode, tryFirst, onTryFirst }: Prop
         )}
       </footer>
     </section>
+  );
+}
+
+/** The textbook passage the method follows (or that teaches it), with its licence. */
+function Source({ source, ai }: { source: Citation; ai: boolean }) {
+  const where = source.title && source.title !== source.section ? `${source.section}: ${source.title}` : source.section;
+  return (
+    <p className="source">
+      <span className="eyebrow">{ai ? "Based on" : "Learn more"}</span>{" "}
+      <a href={source.url} target="_blank" rel="noopener noreferrer">
+        {source.book}, <Prose text={where} />
+      </a>{" "}
+      <span className="muted mono">{source.license}</span>
+    </p>
   );
 }

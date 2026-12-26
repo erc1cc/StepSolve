@@ -21,6 +21,21 @@ from stepsolve_core.tree import Expr
 
 SANDBOX_STATUS_PREFIX = "worker:sandbox:"
 
+# Problem kinds (canonical.classify) that a model may propose methods for (phase 7):
+# those whose steps are plain expressions or equations. Here rather than in
+# solve.proposal so the API can read it without importing SymPy.
+PROPOSAL_KINDS = frozenset(
+    {
+        "indefinite_integral",
+        "definite_integral",
+        "derivative",
+        "limit",
+        "equation",
+        "system",
+        "linear_system",
+    }
+)
+
 # Libraries whose upgrades can change a solution.
 SOLVER_LIBRARIES = ("sympy", "mpmath")
 
@@ -44,3 +59,10 @@ def solution_key(tree: Expr, fingerprint: str | None = None) -> str:
     fp = fingerprint if fingerprint is not None else solver_fingerprint()
     form = serialize(normalize(tree))
     return hashlib.sha256(f"stepsolve-solution|{fp}|{form}".encode()).hexdigest()
+
+
+def problem_key(tree: Expr) -> str:
+    """The problem as written, without the solver fingerprint: what a model's proposed
+    methods are filed under, so a solver change re-checks them instead of paying for
+    new ones (phase 7)."""
+    return hashlib.sha256(f"stepsolve-problem|{serialize(normalize(tree))}".encode()).hexdigest()

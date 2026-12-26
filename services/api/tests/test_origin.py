@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi.testclient import TestClient
 
 from stepsolve_api.main import ORIGIN_HEADER, create_app
@@ -12,7 +14,7 @@ SECRET = "test-only-secret"  # noqa: S105 - a fixture, not a credential
 
 
 class Never:
-    def submit(self, job: Job) -> Progress:
+    def submit(self, job: Job, ai: Any = None) -> Progress:
         raise AssertionError("the job service should not be reached")
 
     def status(self, job_id: str) -> Progress:

@@ -1,10 +1,12 @@
-# The solve-job queue and its state (phase 5). The app names these resources directly
-# (QUEUE_NAME and JOBS_TABLE in deploy/compose.prod.yaml), so no new deploy variables.
+# The solve-job queue and its state (phase 5), and the AI request queue (phase 7). The
+# app names these resources directly (QUEUE_NAME, AI_QUEUE_NAME and JOBS_TABLE in
+# deploy/compose.prod.yaml), so no new deploy variables.
 #
-#   API ──SendMessage──> stepsolve-jobs ──ReceiveMessage──> worker
-#                             │ after 3 deliveries that never finish
-#                             v
-#                        stepsolve-jobs-dlq ──> alarm email
+#   API ──SendMessage──> stepsolve-jobs ──ReceiveMessage──> worker ──> stepsolve-ai
+#                             ^   │ after 3 deliveries that never finish      │
+#            check jobs ──────┘   v                                           v
+#      (from the AI service)  stepsolve-jobs-dlq <──── after 3 ──────── AI service
+#                                 └──> alarm email
 #
 # Settings match packages/jobs/src/stepsolve_jobs/config.py (visibility 30 s, 3 deliveries),
 # which creates the same queues on the local stand-ins.
@@ -27,11 +29,25 @@ resource "aws_sqs_queue" "jobs" {
   })
 }
 
+# Requests for model-proposed methods (phase 7). A request waits out a slow model call
+# and its retries, hence the longer visibility timeout. Its dead letters share the DLQ.
+resource "aws_sqs_queue" "ai" {
+  name                       = "${local.name}-ai"
+  visibility_timeout_seconds = 90
+  message_retention_seconds  = 3600
+  receive_wait_time_seconds  = 10
+  sqs_managed_sse_enabled    = true
+  redrive_policy = jsonencode({
+    deadLetterTargetArn = aws_sqs_queue.jobs_dlq.arn
+    maxReceiveCount     = 3
+  })
+}
+
 resource "aws_sqs_queue_redrive_allow_policy" "jobs_dlq" {
   queue_url = aws_sqs_queue.jobs_dlq.id
   redrive_allow_policy = jsonencode({
     redrivePermission = "byQueue"
-    sourceQueueArns   = [aws_sqs_queue.jobs.arn]
+    sourceQueueArns   = [aws_sqs_queue.jobs.arn, aws_sqs_queue.ai.arn]
   })
 }
 
@@ -57,8 +73,8 @@ resource "aws_dynamodb_table" "jobs" {
   }
 }
 
-# Anything in the dead-letter queue is a job that crashed the worker three times: worth
-# an email. SNS asks alert_email to confirm the subscription first: click the link.
+# Anything in the dead-letter queue is a job that crashed the worker three times, or an
+# AI request that failed three times: worth an email. SNS asks alert_email to confirm the subscription first: click the link.
 resource "aws_sns_topic" "alerts" {
   name = "${local.name}-alerts"
 }
@@ -71,7 +87,7 @@ resource "aws_sns_topic_subscription" "alerts_email" {
 
 resource "aws_cloudwatch_metric_alarm" "dead_letters" {
   alarm_name          = "${local.name}-dead-letters"
-  alarm_description   = "Solve jobs reached the dead-letter queue (see DEPLOY.md, Phase 5)."
+  alarm_description   = "Jobs or AI requests reached the dead-letter queue (see DEPLOY.md, Phase 5)."
   namespace           = "AWS/SQS"
   metric_name         = "ApproximateNumberOfMessagesVisible"
   dimensions          = { QueueName = aws_sqs_queue.jobs_dlq.name }

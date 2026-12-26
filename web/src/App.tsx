@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { solve, type Solution, type SolveError } from "./api";
+import { solve, watchMore, type Solution, type SolveError } from "./api";
 import { Palette } from "./components/Palette";
 import { Result } from "./components/Result";
 import { Failure, Solving, type Waiting } from "./components/States";
@@ -103,7 +103,15 @@ export function App() {
       if (ctrl.signal.aborted) return;
       if (r.ok) {
         setRecent(addRecent(store, text));
-        setState({ phase: "done", value: r.value, at: Date.now() });
+        const at = Date.now();
+        setState({ phase: "done", value: r.value, at });
+        if (r.value.more === "pending") {
+          // AI-proposed methods are still being written and checked: add them when in.
+          const final = await watchMore(r.value, { signal: ctrl.signal });
+          if (!ctrl.signal.aborted) {
+            setState((s) => (s.phase === "done" && s.at === at ? { ...s, value: final } : s));
+          }
+        }
       } else {
         setState({ phase: "failed", error: r.error, input: text });
       }

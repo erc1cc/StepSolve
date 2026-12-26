@@ -8,6 +8,7 @@ that Postgres answers is copied back into Redis.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import redis
@@ -66,3 +67,29 @@ class SolutionCache:
             self.redis.set(cache_key(job_id), answer.encode(), ex=ttl)
         except redis.RedisError as exc:
             log.warning("redis write failed: %s", exc)
+
+    def amend(self, job_id: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> bool:
+        """Rewrite a stored solution (phase 7: methods a model proposed, once checked,
+        join it). Postgres first, then Redis with the time it had left. False if neither
+        tier has a solved answer for ``job_id``."""
+        found = False
+        if self.db is not None:
+            try:
+                row = self.db.load_solution(job_id)
+                if row is not None:
+                    self.db.update_solution(job_id, change(row[0]))
+                    found = True
+            except Exception as exc:  # noqa: BLE001 - Redis still gets the change
+                log.warning("postgres amend failed: %s", exc)
+        try:
+            key = cache_key(job_id)
+            raw = self.redis.get(key)
+            answer = Answer.decode(raw) if raw else None
+            if answer is not None and answer.ok and answer.value is not None:
+                ttl = int(self.redis.ttl(key))
+                amended = Answer(True, change(answer.value), None, answer.worker_ms)
+                self.redis.set(key, amended.encode(), ex=ttl if ttl > 0 else SOLVED_TTL_S)
+                found = True
+        except redis.RedisError as exc:
+            log.warning("redis amend failed: %s", exc)
+        return found

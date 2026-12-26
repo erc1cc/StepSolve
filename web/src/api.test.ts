@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { solve } from "./api";
+import { MORE_GIVE_UP_MS, MORE_POLL_MS, solve, watchMore, type Solution } from "./api";
 
 const solution = { kind: "derivative", problem: "x^2", answer: "2x", methods: [], rejected: [], timings_ms: {} };
 
@@ -67,5 +67,52 @@ describe("solve", () => {
       ok: false,
       error: { message: "Unexpected end", position: 4, length: 1 },
     });
+  });
+});
+
+describe("watchMore", () => {
+  const job = "b".repeat(64);
+  const pending: Solution = { ...solution, job, more: "pending", cache: "solved", timings_ms: { total: 40 } };
+  const ai = { id: "ai_1", name: "Tabular", when: "", steps: [], step_count: 0, answer: "", verified: true, origin: "ai" as const };
+
+  it("asks again until the AI methods are in, keeping the first answer's timing", async () => {
+    const { fetcher, urls } = scripted([
+      [200, { ...pending, cache: "redis" }],
+      [200, { ...solution, job, more: "done", methods: [ai], cache: "redis" }],
+    ]);
+    const final = await watchMore(pending, { fetcher, sleep: noSleep });
+    expect(final.more).toBe("done");
+    expect(final.methods).toEqual([ai]);
+    expect(final.cache).toBe("solved");
+    expect(final.timings_ms).toEqual({ total: 40 });
+    expect(urls).toEqual([`/api/jobs/${job}`, `/api/jobs/${job}`]);
+  });
+
+  it("does nothing unless methods are pending", async () => {
+    const { fetcher, urls } = scripted([]);
+    const done = { ...pending, more: "done" as const };
+    expect(await watchMore(done, { fetcher, sleep: noSleep })).toBe(done);
+    expect(await watchMore({ ...solution }, { fetcher, sleep: noSleep })).toEqual({ ...solution });
+    expect(urls).toEqual([]);
+  });
+
+  it("gives up after a while and keeps what it has", async () => {
+    let t = 0;
+    const replies: [number, unknown][] = Array.from({ length: 100 }, () => [200, pending]);
+    const { fetcher } = scripted(replies);
+    const sleep = async (ms: number) => {
+      t += ms;
+    };
+    const final = await watchMore(pending, { fetcher, sleep, now: () => t });
+    expect(final.more).toBe("done");
+    expect(t).toBeGreaterThanOrEqual(MORE_GIVE_UP_MS - MORE_POLL_MS);
+  });
+
+  it("keeps going past errors", async () => {
+    const { fetcher } = scripted([
+      [503, { error: "unavailable" }],
+      [200, { ...solution, job, more: "off" }],
+    ]);
+    expect((await watchMore(pending, { fetcher, sleep: noSleep })).more).toBe("off");
   });
 });

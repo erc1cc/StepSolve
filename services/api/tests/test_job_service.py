@@ -155,3 +155,48 @@ def test_rate_limit_windows_reset() -> None:
     assert limiter.check("solve", "other-ip", 2).allowed
     now["t"] = 61.0
     assert limiter.check("solve", "ip", 2).allowed
+
+
+def test_the_ai_allowance_is_asked_only_on_a_miss(rig: Rig) -> None:
+    asked: list[bool] = []
+
+    def ai() -> bool:
+        asked.append(True)
+        return True
+
+    rig.service.submit(JOB, ai)
+    (body,) = rig.aws.drain(rig.queue)
+    assert Job.decode(body).ai is True and len(asked) == 1
+    rig.redis.set(cache_key(JOB.id), SOLVED.encode(), ex=60)
+    rig.service.submit(JOB, ai)  # cached: no allowance spent, no job
+    assert len(asked) == 1
+
+
+def test_hour_long_windows() -> None:
+    class Counter:
+        def __init__(self) -> None:
+            self.n: dict[str, int] = {}
+            self.key = ""
+            self.ttl = 0
+
+        def pipeline(self) -> Counter:
+            return self
+
+        def incr(self, key: str) -> None:
+            self.key = key
+
+        def expire(self, key: str, ttl: int) -> None:
+            self.ttl = ttl
+
+        def execute(self) -> list[int]:
+            self.n[self.key] = self.n.get(self.key, 0) + 1
+            return [self.n[self.key], 1]
+
+    now = {"t": 100.0}
+    counter = Counter()
+    limiter = RateLimiter(counter, clock=lambda: now["t"])
+    assert [limiter.check("ai", "ip", 1, window_s=3600).allowed for _ in range(2)] == [True, False]
+    assert counter.ttl == 3605
+    assert limiter.check("ai", "ip", 1, window_s=3600).retry_after_s == 3500
+    now["t"] = 3700.0
+    assert limiter.check("ai", "ip", 1, window_s=3600).allowed

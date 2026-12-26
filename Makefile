@@ -1,4 +1,4 @@
-.PHONY: setup check test lint web-check web-e2e web up down smoke sandbox-test infra-check queue-test bench
+.PHONY: setup check test lint web-check web-e2e web up down smoke sandbox-test infra-check queue-test bench llm-eval corpus
 
 setup:            ## Install Python and web dependencies
 	uv sync --all-packages
@@ -23,7 +23,7 @@ web:              ## Run the UI at http://localhost:5173 (needs `make up` for th
 
 check: lint test web-check   ## Everything CI runs except the Compose smoke test
 
-up:               ## Start the local stack (Postgres, Redis, API, worker)
+up:               ## Start the local stack (Postgres, Redis, API, worker, AI service)
 	@docker info >/dev/null 2>&1 || { echo "Docker isn't running. Start OrbStack (open -a OrbStack) or Docker Desktop, then retry." >&2; exit 1; }
 	docker compose up -d --build
 
@@ -36,10 +36,17 @@ smoke: up         ## Start the stack, wait until ready, then solve a problem thr
 queue-test: up     ## Queue fault tests against the local stand-ins (ElasticMQ, DynamoDB Local) and Postgres
 	JOBS_TEST_SQS=http://localhost:9324 JOBS_TEST_DYNAMODB=http://localhost:8001 \
 	TEST_DATABASE_URL=postgresql://stepsolve:stepsolve@localhost:5433/stepsolve \
-		uv run pytest -q packages/jobs services/worker/tests/test_worker.py services/api/tests/test_job_service.py
+		uv run pytest -q packages/jobs packages/rag services/ai services/worker/tests/test_worker.py \
+			services/api/tests/test_job_service.py
 
 bench: up         ## Time every golden problem through the stack, then again from the cache
 	uv run python scripts/bench_solve.py
+
+llm-eval:         ## Ask the real model (Bedrock, your AWS credentials) about the golden problems; costs ~$0.10
+	uv run python scripts/llm_eval.py
+
+corpus:           ## List the textbook passages the full corpus would load (downloads the books once)
+	uv run python -m stepsolve_rag.ingest --list
 
 sandbox-test:     ## Abuse tests inside the worker image: seccomp, rlimits and cgroups all on
 	@docker info >/dev/null 2>&1 || { echo "Docker isn't running. Start OrbStack (open -a OrbStack) or Docker Desktop, then retry." >&2; exit 1; }

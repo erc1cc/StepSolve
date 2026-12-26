@@ -4,7 +4,7 @@ Type, photograph or say a calculus or linear algebra problem. StepSolve shows se
 
 The full design and phase plan are in [DESIGN.md](DESIGN.md).
 
-**Status:** phase 6. Typed problems (including definite and double integrals) are solved with SymPy-only methods, each step verified, inside a sandboxed process pool. The browser shows each verified method as a card and walks through it one step at a time, with "why?" notes, a "try it first" mode, a math palette, shareable links, recent problems and dark mode. Jobs travel over SQS with their state in DynamoDB; answers are cached in Redis and kept in Postgres. The AWS deploy (Terraform, GitHub Actions, one EC2 instance behind CloudFront) is in [DEPLOY.md](DEPLOY.md). Phase 7 adds the textbook corpus, RAG and LLM-proposed methods.
+**Status:** phase 7. Typed problems (including definite and double integrals) are solved with SymPy-only methods, each step verified, inside a sandboxed process pool. A language model (Claude Haiku 5.5 on Bedrock), shown the closest worked examples from two open textbooks, then proposes more methods; each is parsed by our own parser and checked step by step in the same sandbox, and only those that pass are added. Every method links to the textbook section that teaches it. The browser shows each verified method as a card and walks through it one step at a time, with "why?" notes, a "try it first" mode, a math palette, shareable links, recent problems and dark mode. Jobs travel over SQS with their state in DynamoDB; answers are cached in Redis and kept in Postgres. The AWS deploy (Terraform, GitHub Actions, one EC2 instance behind CloudFront) is in [DEPLOY.md](DEPLOY.md). Phase 8 adds photo, screenshot and voice input.
 
 ## Run it locally
 
@@ -20,6 +20,8 @@ make bench         # every golden problem through the stack, then again from the
 make infra-check   # terraform fmt + validate (no AWS calls)
 make web           # the UI at http://localhost:5173 (with the stack up)
 make web-e2e       # browser tests of the UI against a fake API (Playwright)
+make corpus        # list the textbook passages the full corpus would load
+make llm-eval      # ask the real model (Bedrock, your AWS credentials) about the golden set; ~$0.10
 make down
 ```
 
@@ -31,6 +33,7 @@ In the browser: `make up`, then `make web`, and open http://localhost:5173.
 - **Pick a method** from the cards on the left (↑ and ↓ move between them). Each shows when it fits, its length and what checked it; the shortest is marked.
 - **Walk through it** with Next or → (Back or ←). "Why?" opens a step's explanation; "Show all" lists every step. **Try it first** hides each result, and the answer, until you've worked it out.
 - **The address bar** holds the problem: refresh, back and forward, and a copied link all reopen it. Your last 10 problems stay under **Recent** (in this browser only). The top bar switches between automatic, light and dark.
+- **AI-suggested methods** arrive a second or so after the rest, marked "Suggested by AI". Locally the model is a stand-in with answers for a few of the chips (∫ x eˣ dx, ∫₀^π x sin x dx, x + y = 3, x − y = 1), and a deliberately wrong guess for anything else, which the check throws out (see "Methods that didn't apply"). The textbook search uses two bundled sections, so the citation links work offline. Production uses Claude Haiku 5.5 over the full chapters (DEPLOY.md, Phase 7).
 
 
 Solve on your machine, no Docker (the solver runs in-process, without the sandbox):
@@ -80,6 +83,15 @@ The job id is a hash of the problem *as written* (terms sorted, the student's ow
 
 Locally, [ElasticMQ](https://github.com/softwaremill/elasticmq) stands in for SQS and DynamoDB Local for DynamoDB (`compose.yaml`). Tests run on moto by default, and on the stand-ins under `make queue-test`. Solving is rate limited to 30 requests a minute per IP (Redis).
 
+### AI-proposed methods (phase 7)
+
+1. **Ask:** a new problem of a kind the model can take (integrals, derivatives, limits, equations, systems) is solved as above, saved with `"more": "pending"`, and the worker puts a request on a second queue, `stepsolve-ai`. Each visitor gets 10 such problems an hour; a problem already solved costs nothing.
+2. **Retrieve:** the AI service (`services/ai`) embeds the problem (Titan, cached in Redis) and takes the 4 closest passages about that kind of problem from the textbook corpus in pgvector, worked examples first.
+3. **Propose:** Claude Haiku 5.5 is shown the problem, the methods already found and those passages, and answers in a strict JSON schema: one or two methods, each a list of steps in LaTeX. The proposal is saved under the problem as written, so a solver change re-checks it without a new call. Spending is recorded per month, and past `LLM_MONTHLY_CAP_USD` there are no calls.
+4. **Check:** the proposal goes back to the jobs queue as a `check` job. In the sandbox, every step is parsed by our own parser (no `sympify`, no `\text`) and checked by the same verifier as SymPy's methods, against SymPy's own answer (`stepsolve_core.solve.proposal`). Methods that pass join the stored solution with the passage they follow; the rest are listed with the step that failed. The browser polls once a second until `more` is `done`.
+
+The corpus (`packages/rag`): the chapters of OpenStax *Calculus* (CNXML and MathML) and Hefferon's *Linear Algebra* (LaTeX) that the solver covers, read at pinned commits and split into 806 passages: worked examples, rules and explanations. Each is tagged by rules on its section and title with the problem kinds and solver methods it is about, which is also how each SymPy method finds the passage it cites.
+
 ## Layout
 
 | Path | What |
@@ -88,7 +100,9 @@ Locally, [ElasticMQ](https://github.com/softwaremill/elasticmq) stands in for SQ
 | `packages/jobs` | Solve jobs: SQS queue, DynamoDB job state, Redis + Postgres solution cache, schema migrations |
 | `packages/sandbox` | The sandboxed prefork pool: rlimits, seccomp, cgroups v2, supervisor |
 | `services/api` | FastAPI app (`/api/healthz`, `/api/readyz`, `/api/solve`, `/api/jobs/<id>`, `/api/sandbox`), rate limits |
-| `services/worker` | Runs the pool, fed from SQS; heartbeat for readiness |
+| `services/worker` | Runs the pool, fed from SQS; heartbeat for readiness; sends AI requests, runs check jobs, adds citations |
+| `packages/rag` | Textbook corpus: OpenStax and Hefferon readers, technique tags, embeddings, pgvector search |
+| `services/ai` | AI service: retrieval, Claude Haiku 5.5 on Bedrock (structured outputs), the monthly spend cap |
 | `golden/typed.json` | Typed golden set: input, kind, methods that must verify, expected answer |
 | `web` | React + TypeScript frontend (Vite): `src/components/` (method cards, walkthrough, palette), pure logic in `src/walkthrough.ts` and `src/prefs.ts`, Playwright tests in `e2e/` |
 | `compose.yaml` | Local stack |
@@ -97,3 +111,4 @@ Locally, [ElasticMQ](https://github.com/softwaremill/elasticmq) stands in for SQ
 | `.github/workflows/` | `ci.yml` (lint, tests, sandbox, smoke, terraform) and `deploy.yml` (images → ECR, web → S3, SSM restart, smoke test) |
 | `scripts/smoke.sh` | Waits for readiness, then solves a problem end to end |
 | `scripts/bench_solve.py` | End-to-end timings over the golden set: misses, then cache hits |
+| `scripts/llm_eval.py` | `make llm-eval`: how many of the real model's proposed methods pass the check, and the cost |

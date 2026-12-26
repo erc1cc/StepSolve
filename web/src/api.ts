@@ -6,6 +6,15 @@ export type Step = {
   checked: string;
 };
 
+/** A textbook passage a method cites (phase 7). */
+export type Citation = {
+  book: string;
+  section: string;
+  title: string;
+  url: string;
+  license: string;
+};
+
 export type Method = {
   id: string;
   name: string;
@@ -14,6 +23,9 @@ export type Method = {
   step_count: number;
   answer: string;
   verified: boolean;
+  /** "ai": proposed by a language model, then checked by SymPy like the rest. */
+  origin?: "ai";
+  source?: Citation;
 };
 
 export type Solution = {
@@ -26,6 +38,14 @@ export type Solution = {
   worker_ms?: number;
   /** Where the answer came from: solved just now, or a cache tier. */
   cache?: "solved" | "redis" | "postgres" | "dynamodb";
+  /** The job's id: where to ask again while more methods are on the way. */
+  job?: string;
+  /**
+   * Methods proposed by the AI model: "pending" while they are being written and
+   * checked, "done" once any that passed are in `methods`, "off" when AI suggestions
+   * are paused (the month's budget is spent). Absent: none were asked for.
+   */
+  more?: "pending" | "done" | "off";
   error?: string;
 };
 
@@ -43,6 +63,9 @@ export type SolveResult = { ok: true; value: Solution } | { ok: false; error: So
 /** How long to keep asking about a queued job, and how often. */
 export const POLL_MS = 150;
 export const GIVE_UP_MS = 45_000;
+/** Waiting for AI-proposed methods: they take seconds, so ask less often. */
+export const MORE_POLL_MS = 1000;
+export const MORE_GIVE_UP_MS = 40_000;
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -120,4 +143,40 @@ function toResult(resp: Response, body: Record<string, unknown> | null): SolveRe
   if (typeof body?.length === "number") error.length = body.length;
   if (RETRYABLE.has(resp.status)) error.retryable = true;
   return { ok: false, error };
+}
+
+export type WatchOptions = {
+  signal?: AbortSignal;
+  fetcher?: Fetch;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+};
+
+/**
+ * While `value.more` is "pending", ask for the job again now and then until the AI
+ * methods have been checked. Resolves with the final solution, or with `value` marked
+ * "done" if it gives up (the methods found so far stand on their own).
+ */
+export async function watchMore(value: Solution, opts: WatchOptions = {}): Promise<Solution> {
+  const fetcher = opts.fetcher ?? fetch;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = opts.now ?? Date.now;
+  if (value.more !== "pending" || !value.job) return value;
+  const started = now();
+  let latest = value;
+  while (now() - started < MORE_GIVE_UP_MS) {
+    await sleep(MORE_POLL_MS);
+    if (opts.signal?.aborted) return latest;
+    try {
+      const resp = await fetcher(`/api/jobs/${value.job}`, { signal: opts.signal });
+      if (resp.status === 200) {
+        const body = (await resp.json()) as Solution;
+        latest = { ...body, cache: value.cache, timings_ms: value.timings_ms };
+        if (latest.more !== "pending") return latest;
+      }
+    } catch {
+      if (opts.signal?.aborted) return latest;
+    }
+  }
+  return { ...latest, more: "done" };
 }

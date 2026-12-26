@@ -1,6 +1,7 @@
 # Production stack on the EC2 instance. deploy.sh writes .env (image tags and secrets
 # from SSM Parameter Store) next to this file and runs `docker compose up -d`.
-# Sized for a t4g.micro (1 GiB RAM plus 1 GiB swap): everything here idles near 150 MiB.
+# Sized for a t4g.micro (1 GiB RAM plus 1 GiB swap): before phase 7 everything here idled
+# near 150 MiB; the AI service (phase 7) adds one small Python process, capped at 160 MiB.
 name: stepsolve
 
 x-logging: &logging
@@ -13,6 +14,7 @@ x-logging: &logging
 x-aws: &aws
   AWS_DEFAULT_REGION: ${AWS_REGION:?missing}
   QUEUE_NAME: stepsolve-jobs
+  AI_QUEUE_NAME: stepsolve-ai
   JOBS_TABLE: stepsolve-jobs
 
 services:
@@ -67,6 +69,30 @@ services:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     mem_limit: 192m
+    logging: *logging
+
+  # Phase 7: model-proposed methods and the textbook corpus. Same image as the API.
+  # On its first start (and after a change to the corpus) it downloads the pinned book
+  # chapters and embeds them, a few minutes; later starts skip that.
+  ai:
+    image: ${API_IMAGE:?missing}
+    restart: unless-stopped
+    command: ["python", "-m", "stepsolve_ai.main"]
+    environment:
+      <<: *aws
+      DATABASE_URL: postgresql://stepsolve:${POSTGRES_PASSWORD}@postgres:5432/stepsolve
+      REDIS_URL: redis://redis:6379/0
+      LLM: bedrock
+      LLM_MODEL: anthropic.claude-haiku-5-5
+      LLM_MONTHLY_CAP_USD: "5"
+      EMBEDDER: titan
+      EMBED_REGION: us-east-1 # keep equal to embed_region in infra/variables.tf
+      CORPUS: full
+      CORPUS_CACHE: /tmp/corpus
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    mem_limit: 160m
     logging: *logging
 
   worker:

@@ -37,7 +37,13 @@ from stepsolve_api.solving import (
     job_service,
 )
 from stepsolve_core import ParseError, canonicalize, parse
-from stepsolve_core.jobs import SANDBOX_STATUS_PREFIX, solution_key, solver_fingerprint
+from stepsolve_core.canonical import classify
+from stepsolve_core.jobs import (
+    PROPOSAL_KINDS,
+    SANDBOX_STATUS_PREFIX,
+    solution_key,
+    solver_fingerprint,
+)
 from stepsolve_core.lexer import MAX_INPUT_CHARS
 from stepsolve_jobs.config import Settings
 from stepsolve_jobs.contract import JOB_ID, Job
@@ -69,17 +75,27 @@ class SolveRequest(BaseModel):
 
 
 class Limits(BaseModel):
-    """Requests per minute per IP. Polling is cheap (Redis, then one DynamoDB read)."""
+    """Requests per minute per IP. Polling is cheap (Redis, then one DynamoDB read).
+    ``ai``: new problems per hour per IP that may also ask the model for methods (phase
+    7); past it, the solver's own methods only. Cached problems don't count."""
 
     solve: int = 30
     poll: int = 600
+    ai: int = 10
 
     @staticmethod
     def from_env() -> Limits:
         return Limits(
             solve=int(os.environ.get("RATE_LIMIT_SOLVE", "30")),
             poll=int(os.environ.get("RATE_LIMIT_POLL", "600")),
+            ai=int(os.environ.get("RATE_LIMIT_AI", "10")),
         )
+
+
+AI_WINDOW_S = 3600
+# A solution still waiting for model-proposed methods after this long has lost them
+# (the AI service is down or behind): say so, so the page stops waiting.
+MORE_GIVE_UP_S = 120
 
 
 def default_checks(client: redis.Redis, settings: Settings) -> dict[str, Check]:
@@ -109,7 +125,11 @@ def answer_response(p: Progress) -> JSONResponse | dict[str, Any]:
     if not a.ok or a.value is None:
         status, message = FAILURES.get(a.error or "", (500, "The solver failed on this problem."))
         return JSONResponse(status_code=status, content={"error": a.error, "message": message})
-    return {**a.value, "worker_ms": a.worker_ms, "cache": p.source, "job": p.job_id}
+    body = {k: v for k, v in a.value.items() if k != "more_since"}
+    since = a.value.get("more_since")
+    if body.get("more") == "pending" and isinstance(since, (int, float)):
+        body["more"] = "done" if time.time() - since > MORE_GIVE_UP_S else "pending"
+    return {**body, "worker_ms": a.worker_ms, "cache": p.source, "job": p.job_id}
 
 
 def create_app(
@@ -166,6 +186,7 @@ def create_app(
     if limiter is None and client is not None:
         limiter = RateLimiter(client)
     rates = limits or Limits.from_env()
+    ai_enabled = os.environ.get("AI", "on") != "off"
 
     def limited(request: Request, route: str, limit: int) -> JSONResponse | None:
         if limiter is None:
@@ -228,8 +249,17 @@ def create_app(
             problem_hash=canonicalize(tree).hash,
             solver=solver_fingerprint(),
         )
+        ai = None
+        if ai_enabled and classify(tree) in PROPOSAL_KINDS:
+            ip = client_ip(request, bool(secret))
+
+            def ai() -> bool:
+                if limiter is None:
+                    return True
+                return limiter.check("ai", ip, rates.ai, window_s=AI_WINDOW_S).allowed
+
         try:
-            progress = app.state.jobs.submit(job)
+            progress = app.state.jobs.submit(job, ai)
         except Busy:
             return refused(503, "busy", "The solver is busy; try again shortly.", "2")
         except Unavailable:
