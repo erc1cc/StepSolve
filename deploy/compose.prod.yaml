@@ -86,7 +86,7 @@ services:
       LLM_MODEL: anthropic.claude-haiku-5-5
       LLM_MONTHLY_CAP_USD: "5"
       EMBEDDER: titan
-      EMBED_REGION: us-east-1 # keep equal to embed_region in infra/variables.tf
+      EMBED_REGION: us-east-2 # keep equal to embed_region in infra/variables.tf
       CORPUS: full
       CORPUS_CACHE: /tmp/corpus
     depends_on:

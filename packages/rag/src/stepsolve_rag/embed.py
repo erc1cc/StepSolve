@@ -5,8 +5,8 @@ normalized, so cosine distance is a plain dot product). ``HashEmbedder`` is for 
 and the local stack: deterministic and offline, built from hashed word and character
 features, so passages that share words still land near each other.
 
-The embedding model's region is its own setting (``EMBED_REGION``): Titan V2 is
-documented in us-east-1 for certain, and a cross-region call costs only a few ms.
+The embedding model's region is its own setting (``EMBED_REGION``, default us-east-2,
+the same region as the Bedrock project).
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ class TitanEmbedder:
         import boto3  # noqa: PLC0415 - only the real embedder needs it
         from botocore.config import Config  # noqa: PLC0415
 
-        region = os.environ.get("EMBED_REGION", "us-east-1")
+        region = os.environ.get("EMBED_REGION", "us-east-2")
         config = Config(connect_timeout=3, read_timeout=20, retries={"max_attempts": 4})
         return TitanEmbedder(boto3.client("bedrock-runtime", region_name=region, config=config))
 

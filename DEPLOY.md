@@ -215,8 +215,8 @@ Only the web app changes, so there is nothing to apply in AWS. Push to `main` an
 - a new container, `ai`, from the same image as the API. Nothing new to build or store.
 
 **1. Turn on the two models** (once, as the account's admin):
-1. Open the Bedrock console in **us-east-2**, go to **Model access**, and check that **Claude Haiku 5.5** (Anthropic) has access. If it doesn't, request it. Anthropic models ask for a short use-case form the first time.
-2. Switch the console to **us-east-1** and do the same for **Titan Text Embeddings V2** (Amazon). AWS's region list for it varies between its own pages, so the app calls it in us-east-1 (`embed_region` in `infra/variables.tf`).
+1. Open the Bedrock console in **us-east-2** and go to **Model catalog**. AWS turns models on automatically, so this is a check: **Claude Haiku 5.5** (Anthropic) and **Titan Text Embeddings V2** (Amazon) should both be listed. Haiku 5.5 on the bedrock-mantle endpoint needs no use-case form; its Marketplace subscription happens on the first call and can take up to 15 minutes.
+2. Both models are called in **us-east-2**. A Bedrock project is tied to one region, and other regions need a plan upgrade, so keep `embed_region` in `infra/variables.tf` and `EMBED_REGION` in `deploy/compose.prod.yaml` at us-east-2.
 
 **2. Apply**, after CI passes on your branch and before you merge:
 ```sh
@@ -291,7 +291,7 @@ cd bootstrap && terraform destroy   # only if you're done for good; the bucket m
 | Solving answers 503 "The solver is busy" | More than 50 jobs are waiting. That shouldn't happen at portfolio traffic; check that the worker is running (`docker compose -f compose.prod.yaml ps`). |
 | A budget alert | Open **Billing → Cost Explorer** and group by service. The usual surprise is a second public IPv4 address or a forgotten resource. |
 | No AI cards ever appear, and `logs ai` says `model gave nothing usable: PermissionDeniedError` or `AccessDenied` | Claude Haiku 5.5 hasn't been granted in Bedrock's **Model access** in us-east-2, or `terraform apply` hasn't run for phase 7. |
-| `logs ai` says `corpus load failed` | The server couldn't reach GitHub or GitLab to download the books, or Titan Text Embeddings V2 isn't granted in us-east-1. It retries five times, then runs without textbook passages until its next restart. |
+| `logs ai` says `corpus load failed` | The server couldn't reach GitHub or GitLab to download the books, or Titan Text Embeddings V2 isn't available in us-east-2. It retries five times, then runs without textbook passages until its next restart. |
 | The page says "AI suggestions are paused for the rest of the month" | The month's AI spending reached `LLM_MONTHLY_CAP_USD`. Check `SELECT * FROM llm_spend`; it resets on the 1st (UTC). |
 
 ## Sources for the prices above
