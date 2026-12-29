@@ -1,0 +1,17 @@
+{
+ "about": "Spoken golden set: what is said, and the problem it means. scripts/voice_eval.py speaks these with macOS's voices, so it measures clear synthetic speech, not students talking.",
+ "cases": [
+  {"say": "the integral of x times e to the x, d x", "latex": "\\int x e^x\\,dx"},
+  {"say": "integral from zero to pi of x sine x d x", "latex": "\\int_0^{\\pi} x\\sin x\\,dx"},
+  {"say": "integrate x cosine of x squared with respect to x", "latex": "\\int x\\cos(x^2)\\,dx"},
+  {"say": "the derivative of x squared times sine x", "latex": "\\frac{d}{dx}\\left(x^2\\sin x\\right)"},
+  {"say": "find the derivative of the natural log of x squared plus one", "latex": "\\frac{d}{dx}\\ln(x^2+1)"},
+  {"say": "the limit as x goes to zero of sine x over x", "latex": "\\lim_{x\\to 0}\\frac{\\sin x}{x}"},
+  {"say": "the limit as x approaches infinity of three x squared plus one, all over x squared minus five", "latex": "\\lim_{x\\to\\infty}\\frac{3x^2+1}{x^2-5}"},
+  {"say": "x squared minus five x plus six equals zero", "latex": "x^2-5x+6=0"},
+  {"say": "solve two x plus three equals seven", "latex": "2x+3=7"},
+  {"say": "x plus y equals three and x minus y equals one", "latex": "x+y=3, x-y=1"},
+  {"say": "the determinant of the two by two matrix with rows one two and three four", "latex": "\\det\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}"},
+  {"say": "the square root of x plus one, end root, equals x minus one", "latex": "\\sqrt{x+1}=x-1"}
+ ]
+}
