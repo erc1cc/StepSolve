@@ -201,9 +201,9 @@ export function App() {
         <div className="wrap topbar-row">
           <span className="wordmark">StepSolve</span>
           <span className="eyebrow">Calculus · Linear algebra</span>
-          <span className="eyebrow status" data-up={apiUp ?? undefined}>
+          <a className="eyebrow status" href="/status" data-up={apiUp ?? undefined}>
             <i /> {apiUp === null ? "connecting" : apiUp ? "solver online" : "solver offline"}
-          </span>
+          </a>
           <button
             type="button"
             className="theme-btn mono"

@@ -4,7 +4,7 @@ Type, photograph or say a calculus or linear algebra problem. StepSolve shows se
 
 The full design and phase plan are in [DESIGN.md](DESIGN.md).
 
-**Status:** phase 9. A problem can be typed, read from a picture or a phone photo, or spoken (see "Pictures and speech"). Typed problems (including definite and double integrals) are solved with SymPy-only methods, each step verified, inside a sandboxed process pool. A language model (Claude Haiku 5.5 on the Claude API), shown the closest worked examples from two open textbooks, then proposes more methods; each is parsed by our own parser and checked step by step in the same sandbox, and only those that pass are added. Every method links to the textbook section that teaches it. The browser shows each verified method as a card and walks through it one step at a time, with "why?" notes, a "try it first" mode, a math palette, shareable links, recent problems and dark mode. How the site is used is counted anonymously (see "Usage statistics"). Jobs travel over SQS with their state in DynamoDB; answers are cached in Redis and kept in Postgres. The AWS deploy (Terraform, GitHub Actions, one EC2 instance behind CloudFront) is in [DEPLOY.md](DEPLOY.md).
+**Status:** phase 10. A problem can be typed, read from a picture or a phone photo, or spoken (see "Pictures and speech"). Typed problems (including definite and double integrals) are solved with SymPy-only methods, each step verified, inside a sandboxed process pool. A language model (Claude Haiku 5.5 on the Claude API), shown the closest worked examples from two open textbooks, then proposes more methods; each is parsed by our own parser and checked step by step in the same sandbox, and only those that pass are added. Every method links to the textbook section that teaches it. The browser shows each verified method as a card and walks through it one step at a time, with "why?" notes, a "try it first" mode, a math palette, shareable links, recent problems and dark mode. How the site is used is counted anonymously (see "Usage statistics"), and `/status` shows anyone whether it is up and how fast. Jobs travel over SQS with their state in DynamoDB; answers are cached in Redis and kept in Postgres. The AWS deploy (Terraform, GitHub Actions, one EC2 instance behind CloudFront) is in [DEPLOY.md](DEPLOY.md).
 
 ## Run it locally
 
@@ -21,6 +21,8 @@ make infra-check   # terraform fmt + validate (no AWS calls)
 make web           # the UI at http://localhost:5173 (with the stack up)
 make web-e2e       # browser tests of the UI against a fake API (Playwright)
 make stats-demo    # the usage report over made-up data (make stats: the live site)
+make load          # load test the local stack with k6, ~2 min
+make fleet-demo-local  # do more solver machines clear a queue faster? free, ~1 min
 make corpus        # list the textbook passages the full corpus would load
 make llm-eval      # ask the real model (Claude API key) about the golden set; ~$0.10
 make read-eval     # score Claude on the 50 test pictures (Claude API key); ~$0.02
@@ -122,6 +124,14 @@ The tests compare the SQL's totals with the same sums worked out in plain Python
 
 **What the numbers can't say.** "Solved unedited", for pictures and speech, is only a hint at how well they are read: a student may miss a mistake, or edit something that was read correctly. A visit is one page load, not one person. Anyone can send made-up page events (limited to 60 batches a minute per address), so treat the numbers as a guide.
 
+### Status page and load tests (phase 10)
+
+**`/status`** says which parts are working, how many problems are waiting, how long answers take, how often one was already saved, and how many AI methods pass the check. The figures come from the server's own events, not the page's, which anyone could make up. A figure resting on fewer than 20 samples shows "Not enough yet". Visitor and problem counts are left out on purpose. If the server stopped waiting for an answer after 2 seconds, the real time is unknown, so the page says "over 2 s".
+
+**`make load`** sends problems to the local stack at rising speeds and prints where it stops keeping up. It refuses to run against anything but a local stack. On an 8-core Mac it kept its targets up to 800 already-solved problems a second and 40 new ones. **The live server is a t4g.micro, far smaller, and has not been load tested**; expect much less of it. Each visitor is also limited to 30 solves a minute there.
+
+**The demo fleet** gives the same number of new problems to one solver machine and then to four. `make fleet-demo-local` uses containers limited to one CPU each; there, four machines cleared 200 problems 3.4 times faster than one. `make fleet-demo` does it on AWS Fargate ([DEPLOY.md](DEPLOY.md), Phase 10). Fargate doesn't allow the permission that sets up cgroups, so its sandbox has rlimits, seccomp and the wall-clock limit, but no per-worker memory cgroup. The fleet therefore only ever gets our own test problems, on its own queue and table, and its permissions reach nothing else.
+
 ## Layout
 
 | Path | What |
@@ -130,7 +140,7 @@ The tests compare the SQL's totals with the same sums worked out in plain Python
 | `packages/jobs` | Solve jobs: SQS queue, DynamoDB job state, Redis + Postgres solution cache, schema migrations |
 | `packages/analytics` | Usage statistics: events to Parquet, daily totals (DuckDB), the nightly job and the report |
 | `packages/sandbox` | The sandboxed prefork pool: rlimits, seccomp, cgroups v2, supervisor |
-| `services/api` | FastAPI app (`/api/healthz`, `/api/readyz`, `/api/solve`, `/api/jobs/<id>`, `/api/sandbox`, `/api/read/image`, `/api/read/voice`, `/api/handoff`, `/api/events`), rate limits |
+| `services/api` | FastAPI app (`/api/healthz`, `/api/readyz`, `/api/solve`, `/api/jobs/<id>`, `/api/sandbox`, `/api/read/image`, `/api/read/voice`, `/api/handoff`, `/api/events`, `/api/status`), rate limits |
 | `services/worker` | Runs the pool, fed from SQS; heartbeat for readiness; sends AI requests, runs check jobs, adds citations |
 | `packages/rag` | Textbook corpus: OpenStax and Hefferon readers, technique tags, embeddings, pgvector search |
 | `services/ai` | AI service: reading pictures and speech, retrieval, Claude Haiku 5.5 on the Claude API (structured outputs), the monthly spend cap |
@@ -141,8 +151,10 @@ The tests compare the SQL's totals with the same sums worked out in plain Python
 | `web` | React + TypeScript frontend (Vite): `src/components/` (method cards, walkthrough, palette), pure logic in `src/walkthrough.ts` and `src/prefs.ts`, Playwright tests in `e2e/` |
 | `compose.yaml` | Local stack |
 | `deploy/` | What runs on the EC2 instance: `compose.prod.yaml`, `deploy.sh`, nightly `backup.sh` |
-| `infra/` | Terraform: VPC, EC2, CloudFront, S3, ECR, SSM secrets, GitHub OIDC role, budget, SQS + DynamoDB + dead-letter alarm (`queue.tf`), the optional backup reader (`ocr.tf`); `bootstrap/` makes the state bucket |
+| `infra/` | Terraform: VPC, EC2, CloudFront, S3, ECR, SSM secrets, GitHub OIDC role, budget, SQS + DynamoDB + dead-letter alarm (`queue.tf`), the optional backup reader (`ocr.tf`), the optional demo fleet (`fleet.tf`); `bootstrap/` makes the state bucket |
 | `.github/workflows/` | `ci.yml` (lint, tests, sandbox, smoke, terraform) and `deploy.yml` (images → ECR, web → S3, SSM restart, smoke test) |
+| `loadtest/solve.js` | `make load`: the k6 load test |
+| `scripts/fleet_demo.py` | `make fleet-demo`, `make fleet-demo-local`: one solver machine against several |
 | `scripts/smoke.sh` | Waits for readiness, then solves a problem end to end |
 | `scripts/bench_solve.py` | End-to-end timings over the golden set: misses, then cache hits |
 | `scripts/read_eval.py`, `scripts/voice_eval.py` | `make read-eval`, `make ocr-eval`, `make voice-eval`: how often pictures and speech are read correctly |

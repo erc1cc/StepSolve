@@ -220,3 +220,29 @@ test("when AI suggestions are paused, the page says so", async ({ page }) => {
   await ask(page, "x+y=3, x-y=1");
   await expect(page.getByText("AI suggestions are paused for the rest of the month.")).toBeVisible();
 });
+
+for (const system of ["dark", "light"] as const) {
+  test(`the open math keyboard follows the theme button (${system} system)`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: system });
+    await fakeApi(page, solved);
+    await page.goto("/");
+    await page.locator("math-field [part=virtual-keyboard-toggle]").click();
+    const board = page.locator(".ML__keyboard .MLK__backdrop");
+    await expect(board).toBeVisible();
+    /** Light or dark, by how bright the keyboard's background is. */
+    const shade = () =>
+      board.evaluate((el) => {
+        const [r = 0, g = 0, b = 0] = (getComputedStyle(el).backgroundColor.match(/[\d.]+/g) ?? []).map(Number);
+        return r + g + b > 380 ? "light" : "dark";
+      });
+    const button = page.locator(".theme-btn");
+    await expect.poll(shade).toBe(system); // Auto
+    await button.click();
+    await expect.poll(shade).toBe("light");
+    await button.click();
+    await expect.poll(shade).toBe("dark");
+    await expect(board).toBeVisible(); // still open
+    await button.click();
+    await expect.poll(shade).toBe(system);
+  });
+}

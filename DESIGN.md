@@ -29,7 +29,7 @@ UI: method cards (technique, when to use it, step count, verified badge) → ste
 
 ## Headline engineering
 
-- **Distributed systems**: an SQS job queue with job state in DynamoDB. Idempotency keys (conditional writes), retries, dead-letter queue, backpressure. A Terraform "demo fleet" of Fargate workers on the same queue for load-test demos.
+- **Distributed systems**: an SQS job queue with job state in DynamoDB. Idempotency keys (conditional writes), retries, dead-letter queue, backpressure. A Terraform "demo fleet" of Fargate workers shows a queue clearing faster with more machines. It has a queue of its own, for our own test problems only: Fargate allows no cgroups, so its sandbox is weaker (changed in phase 10).
 - **Operating systems**: a sandboxed SymPy process pool. Preforked workers, rlimits and cgroups for CPU, memory and time, seccomp, kill-and-replace on overrun, recycling after N jobs.
 - **Data engineering**: (1) corpus ingestion → technique tags → embeddings → pgvector; (2) usage events → S3 Parquet → nightly rollup. Events are anonymous and never hold the problem; they wait in Postgres until the nightly job archives and totals each day with DuckDB (phase 9).
 - **DSA**: our own parser and canonicalizer (own HNSW index is a stretch goal).
@@ -56,7 +56,7 @@ UI: method cards (technique, when to use it, step count, verified badge) → ste
 - LLM: Claude Haiku 5.5 through the Claude API (Bedrock refuses Anthropic models to new accounts; switchable with one setting), with a **$5/month spend cap enforced in the app** (SymPy-only once it's hit), plus 10 new problems per visitor per hour. Proposals are saved per problem, so a problem asked again costs nothing, even after a solver change.
 - AWS Budgets alarms at $8 and $12.
 - Terraform for everything, plus GitHub Actions CI/CD.
-- Observability: JSON logs and a few metrics in CloudWatch (free tier), and a public `/status` page with live p50/p95 latency, cache hit rate, queue depth and verified-method rate. Prometheus and Grafana run in local Compose only.
+- Observability: JSON logs and a few metrics in CloudWatch (free tier), and a public `/status` page with p50/p95 latency, cache hit rate, queue depth and verified-method rate, but no visitor or problem counts. No Prometheus or Grafana: `/status` and `make stats` cover it (changed in phase 10).
 
 ## Stack
 

@@ -43,6 +43,9 @@ class FakeJobs:
             raise found
         return found  # type: ignore[no-any-return]
 
+    def waiting(self) -> int:
+        return 3
+
 
 def app_with(jobs: FakeJobs, **kw: Any) -> TestClient:
     return TestClient(create_app(OK, jobs=jobs, **kw))
