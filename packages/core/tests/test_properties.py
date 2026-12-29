@@ -9,14 +9,14 @@ import random
 from typing import Any
 
 import sympy as sp
-from hypothesis import HealthCheck, assume, given, settings
+from hypothesis import HealthCheck, assume, example, given, settings
 from hypothesis import strategies as st
 
 from stepsolve_core import ParseError, canonicalize, parse
 from stepsolve_core.canonical import rename
 from stepsolve_core.latex import Style, to_latex
 from stepsolve_core.to_sympy import Converter
-from stepsolve_core.tree import Add, Expr, Func, Mul, Pow, children
+from stepsolve_core.tree import NEG_ONE, ONE, Add, Expr, Func, Mul, Pow, Sym, children
 
 from .strategies import VARS, problems, scalar_exprs, styles
 
@@ -41,6 +41,10 @@ def shuffle_commutative(e: Expr, rng: random.Random) -> Expr:
 
 @SETTINGS
 @given(problems, styles)
+@example(  # -(1+x) x: the sign belongs to the whole product, not to the bracket
+    Mul((NEG_ONE, Add((ONE, Sym("x"))), Sym("x"))),
+    Style(times=" ", use_frac=False, sqrt=False, spaced=False, left_right=False),
+)
 def test_printing_any_style_then_parsing_gives_the_same_canonical_form(
     e: Expr, style: Style
 ) -> None:

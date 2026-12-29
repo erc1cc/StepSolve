@@ -12,6 +12,7 @@ import redis
 from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from stepsolve_api.handoff import Expired, Handoffs
 
@@ -20,6 +21,12 @@ log = logging.getLogger("stepsolve.api")
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 Limited = Callable[[Request, str, int, int], JSONResponse | None]
+
+
+class Heard(BaseModel):
+    """What the browser's own speech recognition made of it (phase 11)."""
+
+    heard: str = Field(min_length=1, max_length=1000)
 
 
 class Reading(Protocol):
@@ -49,6 +56,7 @@ class LazyReading:
         return self._get().speech(heard)
 
 
+NOT_MATH = "That didn't sound like a math problem. Try again."
 TOO_LARGE = "That picture is over 5 MB. Try a smaller one, or a screenshot."
 
 
@@ -120,6 +128,7 @@ def reading_routes(
     limited: Limited,
     per_hour: int,
     usage: Usage,
+    speech_per_hour: int = 20,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -150,6 +159,18 @@ def reading_routes(
         started = time.perf_counter()
         status, body = await run_in_threadpool(outcome, lambda: reading.image(data))
         note_reading(usage, "picture", body, started)
+        return JSONResponse(status_code=status, content=body)
+
+    @router.post("/api/read/speech", response_model=None)
+    def read_speech(req: Heard, request: Request) -> JSONResponse:
+        """Words to math. 200 with the problems found in them."""
+        if (blocked := limited(request, "voice", speech_per_hour, 3600)) is not None:
+            return blocked
+        started = time.perf_counter()
+        status, body = outcome(lambda: reading.speech(req.heard))
+        if body.get("error") == "nothing_found":
+            body = {**body, "message": NOT_MATH}
+        note_reading(usage, "voice", body, started)
         return JSONResponse(status_code=status, content=body)
 
     if handoffs is None:

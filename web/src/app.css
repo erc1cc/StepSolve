@@ -357,7 +357,8 @@ main.status-page { max-width: 760px; padding-top: 64px; padding-bottom: 96px; }
 
 /* Method cards */
 .methods { position: sticky; top: 80px; }
-.methods > .eyebrow { margin-bottom: 12px; }
+.methods-top { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin-bottom: 8px; }
+.methods-top p { margin: 0; }
 .method-list { display: flex; flex-direction: column; gap: 8px; }
 .method {
   display: flex; flex-direction: column; gap: 6px;
@@ -490,6 +491,22 @@ main.status-page { max-width: 760px; padding-top: 64px; padding-bottom: 96px; }
 .walk-done .tex-display { font-size: 20px; }
 .walk-done .btn { margin-left: auto; }
 
+/* Two methods side by side */
+.compare-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-bottom: 24px; }
+.compare-bar p { margin: 0 auto 0 0; }
+.compare-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
+.compare-sides article { min-width: 0; }
+.compare-sides article + article { padding-left: 40px; border-left: 1px solid var(--hair); }
+.compare select {
+  width: 100%; height: 40px; padding: 0 12px;
+  font: 500 15px/1 var(--sans); color: var(--ink);
+  background: var(--paper); border: 1px solid var(--hair-2); border-radius: 6px;
+}
+.compare .method-when { margin: 12px 0 8px; }
+.compare .method-meta { margin: 0 0 8px; }
+.compare .state { font-size: 17px; }
+.compare .steps { margin-bottom: 20px; }
+
 .rejected { margin-top: 40px; }
 .rejected summary { cursor: pointer; width: max-content; }
 .rejected ul { margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; }
@@ -507,7 +524,8 @@ main.status-page { max-width: 760px; padding-top: 64px; padding-bottom: 96px; }
 
 @media (max-width: 860px) {
   .wrap { padding: 0 20px; }
-  .body, .summary { grid-template-columns: 1fr; }
+  .body, .summary, .compare-sides { grid-template-columns: 1fr; }
+  .compare-sides article + article { padding: 28px 0 0; border-left: 0; border-top: 1px solid var(--ink); }
   .summary-side { align-items: flex-start; }
   .methods { position: static; }
   .capture-panel { flex-direction: column; }

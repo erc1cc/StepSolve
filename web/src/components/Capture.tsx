@@ -66,6 +66,7 @@ export function Capture({ onProblem }: { onProblem: (latex: string, way: InputWa
     recording.current = startVoice({
       onListening: () => setState((s) => (s.phase === "voice" ? { ...s, step: "listening" } : s)),
       onHeard: (heard) => setState((s) => (s.phase === "voice" ? { ...s, heard } : s)),
+      onThinking: () => setState((s) => (s.phase === "voice" ? { ...s, step: "thinking" } : s)),
       onDone: (problems, heard) => show("voice", problems, { heard }),
       onError: (message) => setState({ phase: "failed", message }),
     });
@@ -171,15 +172,13 @@ export function Capture({ onProblem }: { onProblem: (latex: string, way: InputWa
             <p className={state.heard ? "heard" : "muted"}>
               {state.heard || `For example, “the integral of x squared, d x”. Up to ${MAX_SECONDS} seconds.`}
             </p>
+            <p className="hint">Your browser turns speech into words, and may use its maker's online service to do it.</p>
             <div className="capture-actions">
               {state.step === "listening" && (
                 <button
                   type="button"
                   className="btn btn-quiet"
-                  onClick={() => {
-                    setState({ ...state, step: "thinking" });
-                    recording.current?.stop();
-                  }}
+                  onClick={() => recording.current?.stop()}
                 >
                   Done talking
                 </button>

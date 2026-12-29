@@ -61,7 +61,7 @@ from stepsolve_core.tree import (
     is_matrix_valued,
 )
 
-CANON_VERSION = "1"
+CANON_VERSION = "2"
 MAX_LABELINGS = 720
 MAX_FOLD_EXPONENT = 1000
 MAX_FOLD_BITS = 4096
@@ -322,7 +322,7 @@ def normalize(e: Expr) -> Expr:
         case Add(args):
             return make_add([normalize(a) for a in args])
         case Mul(args):
-            return make_mul([normalize(a) for a in args])
+            return make_mul([normalize(f) for f in factors_of(args)])
         case Pow(b, x):
             return make_pow(normalize(b), normalize(x))
         case Func(name, args):
@@ -348,6 +348,16 @@ def normalize(e: Expr) -> Expr:
         case MatrixOp(op, arg):
             return MatrixOp(op, normalize(arg))
     raise TypeError(f"not an expression: {e!r}")
+
+
+def factors_of(args: tuple[Expr, ...]) -> list[Expr]:
+    """A product's factors, however they were grouped. Done before the factors themselves are
+    normalized: in ``(-(1 + x))·x`` the inner product alone would distribute its sign, and
+    ``-1·(1 + x)·x`` would not."""
+    out: list[Expr] = []
+    for a in args:
+        out.extend(factors_of(a.args) if isinstance(a, Mul) else (a,))
+    return out
 
 
 def make_eq(lhs: Expr, rhs: Expr) -> Eq:

@@ -1,5 +1,8 @@
 """Saying a problem: a WebSocket the page streams its microphone to (phase 8).
 
+Since phase 11 only browsers without speech recognition of their own use this; the others
+send the words to /api/read/speech.
+
     page ── 16 kHz audio, then "stop" ──> here ──> Transcribe
     page <── {"type": "partial", "heard"} ──────── as it is heard
     page <── {"type": "done", "heard", "problems"} once the words are read as math
@@ -21,7 +24,7 @@ from typing import Any, Protocol
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
-from stepsolve_api.reading import Reading, Usage, note_reading, outcome
+from stepsolve_api.reading import NOT_MATH, Reading, Usage, note_reading, outcome
 
 log = logging.getLogger("stepsolve.api")
 
@@ -30,6 +33,7 @@ MAX_SECONDS = 30
 WALL_CLOCK_S = 45  # opening the microphone, talking, and the last words coming back
 IDLE_S = 8  # a page that stops sending audio has gone away
 AT_ONCE = 4
+NO_VOICE = "Voice needs Chrome, Edge or Safari. In this browser, type the problem instead."
 
 
 class Minutes(Protocol):
@@ -94,7 +98,7 @@ def voice_routes(
             log.exception("voice is set up wrongly")
             hear = None
         if hear is None:
-            return failure("unavailable", "Voice isn't available right now. Try typing it.")
+            return failure("unavailable", NO_VOICE)
         if not await run_in_threadpool(within_rate, socket):
             return failure("rate_limited", "Too many recordings for now; try again later.")
         meter = minutes()
@@ -132,7 +136,7 @@ def voice_routes(
         if status == 200:
             return {"type": "done", "heard": heard, **body}
         if body["error"] == "nothing_found":
-            body = {**body, "message": "That didn't sound like a math problem. Try again."}
+            body = {**body, "message": NOT_MATH}
         return {"type": "error", "heard": heard, **body}
 
     @router.websocket("/api/read/voice")

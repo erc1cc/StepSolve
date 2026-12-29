@@ -13,7 +13,7 @@ StepSolve is a desktop web app. A student enters a single-variable calculus or i
 | Typed | MathLive editor (live LaTeX like Desmos), with a palette for ∫, limits and matrices |
 | Photo / screenshot | Claude Haiku 5.5 reads the image. A self-hosted open-source image-to-LaTeX model on Lambda is the backup when Claude is over budget or down: on the 50 test pictures it reads 40, but only 11 of the 20 handwritten ones, so it answers only when very confident (changed in phase 8: a rarely used Lambda must load its model first, which breaks the 3 s target) |
 | Phone photo | Cleaned up first (HEIC, EXIF rotation, downscale, contrast). QR handoff opens one camera-only phone page; what it reads shows up on the desktop within a second or two |
-| Voice | Streamed through the API to AWS Transcribe while the student talks → LLM → LaTeX |
+| Voice | The browser's own speech recognition while the student talks → LLM → LaTeX. Transcribe, through the API, is kept for browsers without it but is off: AWS's Free plan blocks it (changed in phase 11) |
 
 Every path ends on an **editable confirm screen** in the same MathLive editor. Nothing is solved until the student confirms.
 
@@ -25,14 +25,14 @@ Every path ends on an **editable confirm screen** in the same MathLive editor. N
 
 RAG corpus: the chapters of OpenStax *Calculus* Vol 1–3 that the solver covers (CC BY-NC-SA 4.0: free use, non-commercial, share-alike; StepSolve is non-commercial) and Hefferon *Linear Algebra* (CC BY-SA 2.5), read from their source files at pinned commits. Every passage carries its source and licence for citations. Embeddings: Amazon Titan Text Embeddings V2, 512 dimensions. (Licence and volumes corrected in phase 7.)
 
-UI: method cards (technique, when to use it, step count, verified badge) → step-by-step walkthrough, with a "why?" note on each step citing its source. Math is drawn by MathLive, which the input needs anyway, rather than KaTeX: one math library instead of two (changed in phase 6). A compare view comes in a later phase.
+UI: method cards (technique, when to use it, step count, verified badge) → step-by-step walkthrough, with a "why?" note on each step citing its source. Math is drawn by MathLive, which the input needs anyway, rather than KaTeX: one math library instead of two (changed in phase 6). A compare view shows any two methods side by side, marking the lines they share (phase 11).
 
 ## Headline engineering
 
 - **Distributed systems**: an SQS job queue with job state in DynamoDB. Idempotency keys (conditional writes), retries, dead-letter queue, backpressure. A Terraform "demo fleet" of Fargate workers shows a queue clearing faster with more machines. It has a queue of its own, for our own test problems only: Fargate allows no cgroups, so its sandbox is weaker (changed in phase 10).
 - **Operating systems**: a sandboxed SymPy process pool. Preforked workers, rlimits and cgroups for CPU, memory and time, seccomp, kill-and-replace on overrun, recycling after N jobs.
 - **Data engineering**: (1) corpus ingestion → technique tags → embeddings → pgvector; (2) usage events → S3 Parquet → nightly rollup. Events are anonymous and never hold the problem; they wait in Postgres until the nightly job archives and totals each day with DuckDB (phase 9).
-- **DSA**: our own parser and canonicalizer (own HNSW index is a stretch goal).
+- **DSA**: our own parser and canonicalizer.
 
 ## Security rules
 
@@ -92,4 +92,4 @@ Each phase is one branch and one PR, with passing tests and a "what to try" note
 8. Photo and screenshot reading (Claude), QR handoff, voice (Transcribe), self-hosted OCR on Lambda measured against Claude
 9. Analytics pipeline
 10. `/status`, k6 runs, Fargate demo fleet
-11. Compare view; stretch goals (own HNSW, hints mode)
+11. Compare view; voice through the browser's speech recognition. (The stretch goals, our own HNSW index and a hints mode, were dropped.)

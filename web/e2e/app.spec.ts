@@ -246,3 +246,37 @@ for (const system of ["dark", "light"] as const) {
     await expect.poll(shade).toBe(system);
   });
 }
+
+test("compare two methods side by side", async ({ page }) => {
+  await fakeApi(page, solved);
+  await page.goto("/?q=x%2By%3D3%2C%20x-y%3D1");
+  await page.getByRole("button", { name: "Compare two" }).click();
+  const view = page.getByRole("region", { name: "Compare two methods" });
+  const side = (name: string) => view.getByRole("article", { name });
+  await expect(side("Substitution").getByRole("listitem")).toHaveCount(4);
+  await expect(side("Elimination").getByRole("listitem")).toHaveCount(4);
+  await expect(view.getByText("Both take 4 steps.")).toBeVisible();
+  await expect(view.getByText("In both")).toHaveCount(2);
+
+  await view.getByLabel("Second method").selectOption({ label: "Cramer's rule" });
+  await expect(view.getByText("Cramer's rule is 1 step shorter.")).toBeVisible();
+  await expect(view.getByText("In both")).toHaveCount(0);
+  // Choosing the method on the other side swaps them, never the same one twice.
+  await view.getByLabel("Second method").selectOption({ label: "Substitution" });
+  await expect(view.getByLabel("First method").locator("option:checked")).toHaveText("Cramer's rule");
+
+  await side("Cramer's rule").getByRole("button", { name: "Walk through this one" }).click();
+  await expect(page.getByRole("region", { name: "Walkthrough: Cramer's rule" })).toBeVisible();
+});
+
+test("comparing doesn't spoil try it first", async ({ page }) => {
+  await fakeApi(page, solved);
+  await page.goto("/?q=x%2By%3D3%2C%20x-y%3D1");
+  await page.getByText("Try it first").click();
+  await page.getByRole("button", { name: "Compare two" }).click();
+  const view = page.getByRole("region", { name: "Compare two methods" });
+  await expect(view.getByText("Back-substitute", { exact: true })).toBeVisible();
+  await expect(view.locator(".state")).toHaveCount(0);
+  await view.getByRole("button", { name: "Show the results" }).click();
+  await expect(view.locator(".state")).toHaveCount(8);
+});

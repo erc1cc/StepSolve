@@ -94,6 +94,26 @@ export async function readImage(file: Blob, signal?: AbortSignal, fetcher?: Fetc
   }
 }
 
+/** Words a browser heard, read as math. */
+export async function readSpeech(heard: string, signal?: AbortSignal, fetcher: Fetch = fetch): Promise<ReadResult> {
+  try {
+    const resp = await fetcher("/api/read/speech", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ heard: heard.slice(0, 1000) }),
+      signal,
+    });
+    const body = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+    if (resp.status === 200 && Array.isArray(body?.problems)) {
+      return { ok: true, problems: body.problems as ReadProblem[] };
+    }
+    return { ok: false, message: messageFrom(body) };
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    return { ok: false, message: UNREACHABLE };
+  }
+}
+
 /* ------------------------------------------------------------- the phone's side */
 
 /** The code in a scanned link, `/#phone=<code>`. After the #, so it never reaches a log. */

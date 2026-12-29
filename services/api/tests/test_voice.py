@@ -139,3 +139,35 @@ def test_only_cloudfront_may_connect() -> None:
         say(client, SECOND, "stop")
     got = say(client, SECOND, "stop", headers={"x-origin-verify": "s3cret"})
     assert got[-1]["type"] == "done"
+
+
+# --- /api/read/speech: the words, from a browser that recognizes speech itself
+
+
+def test_words_from_the_browser_become_problems() -> None:
+    reading = FakeReading()
+    resp = app(reading).post("/api/read/speech", json={"heard": "x plus one"})
+    assert resp.status_code == 200 and resp.json() == {"problems": PROBLEMS}
+    assert reading.images == [b"x plus one"]
+
+
+@pytest.mark.parametrize(
+    ("found", "status", "error"), [([], 422, "nothing_found"), (Paused(), 503, "paused")]
+)
+def test_words_that_cannot_be_read(found: Any, status: int, error: str) -> None:
+    resp = app(FakeReading(found)).post("/api/read/speech", json={"heard": "hello there"})
+    assert resp.status_code == status and resp.json()["error"] == error
+    if error == "nothing_found":
+        assert "didn't sound like" in resp.json()["message"]
+
+
+@pytest.mark.parametrize("body", [{}, {"heard": ""}, {"heard": "x" * 1001}])
+def test_no_words_or_too_many(body: Any) -> None:
+    assert app().post("/api/read/speech", json=body).status_code == 422
+
+
+def test_words_and_recordings_share_one_limit() -> None:
+    client = app(store=MemoryRedis(), limits=Limits(voice=1))
+    assert client.post("/api/read/speech", json={"heard": "x"}).status_code == 200
+    assert client.post("/api/read/speech", json={"heard": "x"}).status_code == 429
+    assert say(client, SECOND, "stop")[-1]["error"] == "rate_limited"

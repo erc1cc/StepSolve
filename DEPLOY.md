@@ -45,7 +45,7 @@ GitHub Actions ──OIDC──> ECR (images), S3, SSM Run Command (deploys)
 | ECR, S3, SSM, CloudFront at portfolio traffic | ~$0.20 | ~$0.20 |
 | SQS, DynamoDB, CloudWatch alarm, SNS email (phase 5) | < $0.10 | < $0.10 |
 | Claude Haiku 5.5 (Claude API, billed by Anthropic) and Titan embeddings (Bedrock) (phase 7) | cents; **the app stops at $5** | same |
-| Voice (Amazon Transcribe) and the backup image reader (phase 8) | cents; **voice stops at 60 minutes a month** | same |
+| Voice (in the browser since phase 11) and the backup image reader (phase 8) | free, and cents | same |
 | **Total** | **≈ $7** + AI | **≈ $11** + AI |
 
 **AI spending.** Each new problem costs about a tenth of a cent with Haiku 5.5, and a problem asked again costs nothing, so at portfolio traffic expect cents a month. The app itself refuses new model calls once the month's spending reaches `LLM_MONTHLY_CAP_USD` (`deploy/compose.prod.yaml`, $5), and only then. Lower it if you want the hard ceiling closer to your budget.
@@ -298,7 +298,7 @@ To turn it off, set `ocr_image_tag = ""` and apply. When `services/ocr` changes,
 docker compose -f compose.prod.yaml exec postgres psql -U stepsolve -c "SELECT * FROM voice_usage"
 ```
 
-**Settings**, under `api` in `deploy/compose.prod.yaml`: `VOICE_MONTHLY_CAP_MIN` (60), and, if you add them, `RATE_LIMIT_READ` (40 pictures) and `RATE_LIMIT_VOICE` (20 recordings) per visitor per hour. `VOICE: "off"` turns voice off.
+**Settings**, under `api` in `deploy/compose.prod.yaml`: `VOICE_MONTHLY_CAP_MIN` (60), and, if you add them, `RATE_LIMIT_READ` (40 pictures) and `RATE_LIMIT_VOICE` (20 recordings) per visitor per hour. `VOICE` is about Amazon Transcribe only: see Phase 11.
 
 ## Phase 9: usage statistics
 
@@ -345,6 +345,19 @@ Here, 11 to destroy is right: they are the fleet's own parts, all named `demo`. 
 - **Cost:** a machine (1 CPU, 2 GB, with its public address) is about $0.045 an hour, billed by the second, so a run costs a few cents. `make fleet-demo` stops the machines when it ends, even with Ctrl-C, and a machine with nothing to do for 5 minutes stops by itself. With no machines running, what is left costs practically nothing.
 - An ordinary `terraform apply` also removes the fleet. Don't put `demo_fleet_tag` in `terraform.tfvars`.
 - It never touches the live site: its queue, table and permissions are its own.
+
+## Phase 11: compare view, and voice that works
+
+No `terraform apply`: commit, merge, and wait for Deploy.
+
+**Voice** used Amazon Transcribe, which AWS's Free plan blocks for the whole account. Now the browser's own speech recognition does that part, free, in Chrome, Edge and Safari. Claude still writes the words as math.
+
+To offer voice in other browsers too, upgrade the AWS account to the Paid plan, set `VOICE: transcribe` under `api` in `deploy/compose.prod.yaml`, and deploy. Transcribe is billed by the second, up to `VOICE_MONTHLY_CAP_MIN` minutes a month.
+
+**When the Free plan ends**, AWS closes the account, and the site with it, unless you upgrade first. See the date with:
+```sh
+aws freetier get-account-plan-state --region us-east-1
+```
 
 ## Day to day
 
@@ -398,7 +411,8 @@ cd bootstrap && terraform destroy   # only if you're done for good; the bucket m
 | With `LLM: bedrock`, `logs ai` says `not available for this account` or `does not exist` | AWS hasn't granted the account Anthropic models on Bedrock. Use the Claude API (the default) or ask AWS Support. |
 | `logs ai` says `corpus load failed` | The server couldn't reach GitHub or GitLab to download the books, or Titan Text Embeddings V2 isn't available in us-east-2. It retries five times, then runs without textbook passages until its next restart. |
 | The page says "AI suggestions are paused for the rest of the month" | The month's AI spending reached `LLM_MONTHLY_CAP_USD`. Check `SELECT * FROM llm_spend`; it resets on the 1st (UTC). |
-| "Voice" fails at once, and `logs api` mentions `AccessDenied` or `not authorized` | `terraform apply` hasn't run for phase 8. |
+| "Voice" fails at once, and `logs api` mentions `explicit deny in a service control policy` | `VOICE` is `transcribe`, but AWS's Free plan blocks that service. Set it to `"off"` (phase 11), or upgrade the account. |
+| "Voice" says the speech service didn't answer | Some browsers built on Chrome, such as Brave, offer speech recognition that doesn't work. Use Chrome, Edge or Safari. |
 | Voice is paused for the month | All visitors together used `VOICE_MONTHLY_CAP_MIN` minutes. It resets on the 1st (UTC). |
 | Pictures and voice both fail, typing works | Claude can't be reached: see the rows about the API key and credit, but look in `logs api`. |
 | `logs api` says `backup reader: ResourceNotFoundException` | The optional backup reader isn't set up. Harmless; or do step 4 of phase 8. |

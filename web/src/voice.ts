@@ -1,6 +1,10 @@
-import type { ReadProblem } from "./capture";
+import { readSpeech, type ReadProblem } from "./capture";
 
-/** Saying a problem: the microphone, streamed to the server while the student talks (phase 8). */
+/**
+ * Saying a problem. Chrome, Edge and Safari turn speech into words themselves, and the server
+ * only writes the words as math (phase 11). In any other browser the microphone is streamed
+ * to the server (phase 8), if it has a speech service to pass it to.
+ */
 
 export const MAX_SECONDS = 30;
 
@@ -8,6 +12,8 @@ export type VoiceEvents = {
   /** The microphone is on: start talking. */
   onListening: () => void;
   onHeard: (heard: string) => void;
+  /** The microphone is off, and the words are being read as math. */
+  onThinking: () => void;
   onDone: (problems: ReadProblem[], heard: string) => void;
   onError: (message: string) => void;
 };
@@ -42,6 +48,135 @@ export function parseMessage(data: unknown): VoiceMessage | null {
 }
 
 export function startVoice(events: VoiceEvents): Recording {
+  const Recognizer = browserRecognizer();
+  return Recognizer ? startBrowserVoice(Recognizer, events) : startServerVoice(events);
+}
+
+/* ------------------------------------------------- the browser's own speech recognition */
+
+type Heard = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
+
+/** The part of the Web Speech API used here; TypeScript's own types don't include it. */
+export type SpeechRecognizer = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onstart: (() => void) | null;
+  onresult: ((e: Heard) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+};
+type RecognizerClass = new () => SpeechRecognizer;
+
+function browserRecognizer(): RecognizerClass | undefined {
+  const w = window as { SpeechRecognition?: RecognizerClass; webkitSpeechRecognition?: RecognizerClass };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition;
+}
+
+export const NOTHING_HEARD = "Didn't catch that. Check your microphone, then try again.";
+
+export function speechError(code: string): string {
+  if (code === "not-allowed") return microphoneError(Object.assign(new Error(), { name: "NotAllowedError" }));
+  if (code === "audio-capture") return microphoneError(Object.assign(new Error(), { name: "NotFoundError" }));
+  if (code === "service-not-allowed") {
+    return "Speech recognition is turned off. On a Mac, turn on Dictation in System Settings, or type the problem.";
+  }
+  if (code === "network") return "This browser's speech service didn't answer. Try Chrome, Edge or Safari, or type the problem.";
+  return "Speech recognition stopped. Try again, or type the problem.";
+}
+
+/** Everything heard so far: each piece's best guess, in order. */
+export function wordsOf(results: Heard["results"]): string {
+  return Array.from(results, (r) => r[0]?.transcript ?? "")
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const LAST_WORDS_MS = 3000; // after stop(), some browsers never say they have ended
+
+export function startBrowserVoice(
+  Recognizer: RecognizerClass,
+  events: VoiceEvents,
+  read: typeof readSpeech = readSpeech,
+): Recording {
+  let over = false;
+  let reading = false;
+  let stopping = false;
+  let heard = "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ctrl = new AbortController();
+  const rec = new Recognizer();
+  rec.lang = "en-US";
+  rec.continuous = true;
+  rec.interimResults = true;
+
+  function finish(report?: () => void) {
+    if (over) return;
+    over = true;
+    clearTimeout(timer);
+    ctrl.abort();
+    try {
+      rec.abort();
+    } catch {
+      /* it never started */
+    }
+    report?.();
+  }
+
+  async function readWords() {
+    if (over || reading) return;
+    reading = true;
+    clearTimeout(timer);
+    if (!heard) return finish(() => events.onError(NOTHING_HEARD));
+    if (!stopping) events.onThinking(); // it ended by itself, after a silence
+    try {
+      const r = await read(heard, ctrl.signal);
+      finish(() => (r.ok ? events.onDone(r.problems, heard) : events.onError(r.message)));
+    } catch {
+      /* cancelled */
+    }
+  }
+
+  function stop() {
+    if (over || reading || stopping) return;
+    stopping = true;
+    events.onThinking();
+    clearTimeout(timer);
+    timer = setTimeout(() => void readWords(), LAST_WORDS_MS);
+    rec.stop();
+  }
+
+  rec.onstart = () => {
+    if (over || stopping) return;
+    timer = setTimeout(stop, MAX_SECONDS * 1000);
+    events.onListening();
+  };
+  rec.onresult = (e) => {
+    if (over || reading) return;
+    heard = wordsOf(e.results);
+    events.onHeard(heard);
+  };
+  rec.onerror = (e) => {
+    // Silence, or our own abort(): onend follows and says what there is to say.
+    if (reading || e.error === "no-speech" || e.error === "aborted") return;
+    finish(() => events.onError(speechError(e.error)));
+  };
+  rec.onend = () => void readWords();
+  try {
+    rec.start();
+  } catch {
+    queueMicrotask(() => finish(() => events.onError(speechError(""))));
+  }
+  return { stop, cancel: () => finish() };
+}
+
+/* ------------------------------------------------------- streamed to the server instead */
+
+function startServerVoice(events: VoiceEvents): Recording {
   const DROPPED = "The connection dropped. Try again.";
   let over = false;
   let stopping = false;
@@ -95,6 +230,7 @@ export function startVoice(events: VoiceEvents): Recording {
     if (over || stopping) return;
     stopping = true;
     if (!node) return finish(() => events.onError("Nothing was recorded. Try again."));
+    events.onThinking();
     node.port.postMessage("flush"); // the last piece, then "stop"
   }
 
