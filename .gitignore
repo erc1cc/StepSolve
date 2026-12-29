@@ -27,3 +27,4 @@ infra/bootstrap/terraform.tfvars
 # Local tool config
 .impeccable/
 .ocr-model/
+.analytics/

@@ -6,7 +6,8 @@ MathfieldElement.fontsDirectory = null;
 MathfieldElement.soundsDirectory = null;
 
 export type MathInputHandle = {
-  setValue: (latex: string) => void;
+  /** Returns the value as the field writes it, which can differ in spacing and spelling. */
+  setValue: (latex: string) => string;
   /** Insert a template at the cursor; `#?` marks its empty slots, the first gets the cursor. */
   insert: (template: string) => void;
   focus: () => void;
@@ -50,10 +51,12 @@ export const MathInput = forwardRef<MathInputHandle, Props>(function MathInput({
   useImperativeHandle(ref, () => ({
     setValue: (latex: string) => {
       const mf = field.current;
-      if (!mf) return;
+      if (!mf) return latex;
       mf.setValue(latex, { silenceNotifications: true });
-      handlers.current.onChange(mf.getValue("latex-unstyled"));
+      const value = mf.getValue("latex-unstyled");
+      handlers.current.onChange(value);
       mf.focus();
+      return value;
     },
     insert: (template: string) => {
       const mf = field.current;

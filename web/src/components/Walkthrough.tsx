@@ -2,6 +2,7 @@ import { useEffect, useMemo, useReducer, useRef } from "react";
 import type { Citation, Method } from "../api";
 import { Prose, speakProse, Tex } from "../Math";
 import { checkLabel, plural } from "../methods";
+import { track } from "../track";
 import {
   current,
   isFinished,
@@ -16,6 +17,7 @@ import {
 } from "../walkthrough";
 
 type Props = {
+  kind: string;
   method: Method;
   mode: Mode;
   onMode: (mode: Mode) => void;
@@ -29,7 +31,7 @@ function typing(target: EventTarget | null): boolean {
   return target.closest("input, textarea, math-field, [contenteditable]") !== null;
 }
 
-export function Walkthrough({ method, mode, onMode, tryFirst, onTryFirst }: Props) {
+export function Walkthrough({ kind, method, mode, onMode, tryFirst, onTryFirst }: Props) {
   const steps: Steps = useMemo(
     () => ({
       total: method.steps.length,
@@ -48,6 +50,32 @@ export function Walkthrough({ method, mode, onMode, tryFirst, onTryFirst }: Prop
   useEffect(() => {
     if (w.mode !== mode) dispatch({ type: "mode", mode });
   }, [mode, w.mode]);
+
+  // For the usage statistics: how far this method was followed, once it is closed.
+  const seen = useRef({ kind, method, mode: w.mode, reached: 0 });
+  seen.current = { kind, method, mode: w.mode, reached: Math.max(seen.current.reached, w.shown) };
+  useEffect(() => {
+    let sent = false;
+    const report = () => {
+      if (sent) return;
+      sent = true;
+      const { kind, method, mode, reached } = seen.current;
+      const steps = method.steps.length;
+      track({
+        name: "walk",
+        kind,
+        method: method.origin === "ai" ? "ai" : method.id,
+        mode,
+        reached: mode === "all" ? steps : Math.min(reached, steps),
+        steps,
+      });
+    };
+    window.addEventListener("pagehide", report);
+    return () => {
+      window.removeEventListener("pagehide", report);
+      report();
+    };
+  }, []);
 
   // → and ← move through the steps from anywhere on the page but the input.
   useEffect(() => {

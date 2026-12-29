@@ -1,4 +1,4 @@
-.PHONY: setup check test lint web-check web-e2e web up down smoke sandbox-test infra-check queue-test bench llm-eval read-eval voice-eval ocr-eval corpus
+.PHONY: setup check test lint web-check web-e2e web up down smoke sandbox-test infra-check queue-test bench llm-eval read-eval voice-eval ocr-eval stats stats-demo stats-local corpus
 
 setup:            ## Install Python and web dependencies
 	uv sync --all-packages
@@ -57,6 +57,17 @@ ocr-eval:         ## Score the self-hosted image reader inside its Lambda image;
 	docker run --rm -v "$(CURDIR)/.ocr-model:/out" --entrypoint cp stepsolve-ocr -r /opt/model/. /out/
 	MODEL_DIR=.ocr-model uv run --with-requirements services/ocr/requirements.txt \
 		python scripts/read_eval.py open-source
+
+stats:            ## How the live site is being used, last 7 days (AWS login); DAYS=30 for more
+	uv run python -m stepsolve_analytics.report --days $(or $(DAYS),7)
+
+stats-demo:       ## The same report over made-up data
+	uv run python -m stepsolve_analytics.report --demo
+
+stats-local:      ## The same report for the local stack, today included (needs `make up`)
+	DATABASE_URL=postgresql://stepsolve:stepsolve@localhost:5433/stepsolve ANALYTICS_DIR=.analytics/local \
+		uv run python -m stepsolve_analytics.nightly --with-today
+	uv run python -m stepsolve_analytics.report --dir .analytics/local
 
 corpus:           ## List the textbook passages the full corpus would load (downloads the books once)
 	uv run python -m stepsolve_rag.ingest --list

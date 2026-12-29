@@ -4,6 +4,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.14 /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
+COPY packages/analytics/pyproject.toml packages/analytics/
 COPY packages/core/pyproject.toml packages/core/
 COPY packages/jobs/pyproject.toml packages/jobs/
 COPY packages/rag/pyproject.toml packages/rag/

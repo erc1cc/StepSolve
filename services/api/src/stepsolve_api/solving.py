@@ -7,6 +7,7 @@ job state, SQS queue); tests pass a fake.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -125,15 +126,19 @@ class LazyJobs:
     def __init__(self, factory: Callable[[], Jobs]) -> None:
         self.factory = factory
         self._jobs: Jobs | None = None
+        self._lock = threading.Lock()
 
     def get(self) -> Jobs:
-        if self._jobs is None:
-            try:
-                self._jobs = self.factory()
-            except Exception as exc:
-                log.warning("job service unavailable: %s", exc)
-                raise Unavailable from exc
-        return self._jobs
+        # Locked: the first requests after a restart arrive together, and each building
+        # its own AWS clients (some 20 MB a set) would double the API's memory.
+        with self._lock:
+            if self._jobs is None:
+                try:
+                    self._jobs = self.factory()
+                except Exception as exc:
+                    log.warning("job service unavailable: %s", exc)
+                    raise Unavailable from exc
+            return self._jobs
 
     def submit(self, job: Job, ai: Callable[[], bool] | None = None) -> Progress:
         return self.get().submit(job, ai)

@@ -30,7 +30,9 @@ import os
 import signal
 import socket
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 import redis
@@ -40,6 +42,7 @@ from stepsolve_jobs.cache import MISMATCH_TTL_S, SolutionCache
 from stepsolve_jobs.config import Settings, client
 from stepsolve_jobs.contract import AiRequest, Answer, Job, retryable
 from stepsolve_jobs.db import Database
+from stepsolve_jobs.events import save_one
 from stepsolve_jobs.queue import JobQueue, Message
 from stepsolve_jobs.store import JobStore
 from stepsolve_rag.store import Corpus, citation_for
@@ -90,10 +93,12 @@ class Worker:
         settings: Settings,
         ai_queue: JobQueue | None = None,
         citations: Any = None,
+        record: Callable[..., None] | None = None,
     ) -> None:
         self.queue = queue
         self.ai_queue = ai_queue  # None: no model-proposed methods
         self.citations = citations  # () -> {method id: citation}, or None
+        self.record = record or (lambda name, **data: None)  # usage statistics (phase 9)
         self.store = store
         self.cache = cache
         self.db = db
@@ -199,6 +204,14 @@ class Worker:
         log.info(
             "job %s %s in %.0f ms", job.id[:12], "ok" if answer.ok else answer.error, result.ms
         )
+        found = answer.value or {}
+        self.record(
+            "job",
+            kind=found.get("kind"),
+            outcome="failed" if found.get("error") else (answer.error or "ok"),
+            count=len(found.get("methods", [])),
+            ms=result.ms,
+        )
 
     def wants_ai(self, job: Job, value: dict[str, Any]) -> bool:
         return (
@@ -236,9 +249,11 @@ class Worker:
             log.warning("job %s: check failed: %s", job.id[:12], result.error)
         sources = job.sources or []
         added = 0
+        kind: str | None = None
 
         def merge(body: dict[str, Any]) -> dict[str, Any]:
-            nonlocal added
+            nonlocal added, kind
+            kind = body.get("kind")
             out = {k: v for k, v in body.items() if k != "more_since"}
             methods = list(out.get("methods", []))
             names = {str(m.get("name", "")).strip().lower() for m in methods}
@@ -265,6 +280,10 @@ class Worker:
                 continue  # left for SQS to move to the dead-letter queue
             self.queue.delete(receipt)
         log.info("job %s: %d AI methods passed the check in %.0f ms", job.id[:12], added, result.ms)
+        if result.ok:
+            passed = len(checked.get("methods", []))
+            rejected = len(checked.get("rejected", []))
+            self.record("ai_check", kind=kind, passed=passed, rejected=rejected)
 
     def cite(self, value: dict[str, Any]) -> None:
         """Each SymPy method cites the textbook passage that teaches it, if there is one."""
@@ -360,6 +379,7 @@ def main() -> None:
         settings,
         ai_queue,
         citations,
+        partial(save_one, db) if db is not None else None,
     )
 
     def stop(*_: object) -> None:

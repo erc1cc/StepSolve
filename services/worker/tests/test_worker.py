@@ -87,6 +87,7 @@ class Rig:
         wall_s: float = 20,
         ai: bool = False,
         citations: Any = None,
+        record: Any = None,
     ) -> Worker:
         pool = Pool(handler, size=1, limits=Limits(wall_seconds=wall_s))
         pool.start()
@@ -103,6 +104,7 @@ class Rig:
             self.aws.settings,
             self.aws.ai_queue() if ai else None,
             citations,
+            record,
         )
 
     def submit(self, job: Job) -> None:
@@ -298,7 +300,8 @@ def test_no_request_without_the_flag_or_for_other_kinds(rig: Rig, latex: str, ai
 def test_a_check_adds_the_methods_that_pass_once(rig: Rig) -> None:
     job = job_for(r"\int x e^x\,dx", ai=True)
     rig.submit(job)
-    w = rig.worker("w1", ai=True)
+    noted: list[tuple[str, dict[str, Any]]] = []
+    w = rig.worker("w1", ai=True, record=lambda name, **data: noted.append((name, data)))
     rig.run_until(finished(rig, job), w)
     before = len(stored(rig, job)["methods"])
     good = ai_method("Tabular integration", "x e^x - e^x", 1)
@@ -324,3 +327,9 @@ def test_a_check_adds_the_methods_that_pass_once(rig: Rig) -> None:
     assert "more_since" not in value
     assert any(r["reason"].startswith("suggested by AI") for r in value["rejected"])
     assert rig.aws.drain(rig.queue, 1) == []
+    # What the usage statistics get: how it went, not the problem.
+    (name, solve), (check_name, checked) = noted[:2]
+    assert name == "job" and solve.pop("ms") > 0
+    assert solve == {"kind": "indefinite_integral", "outcome": "ok", "count": before}
+    assert check_name == "ai_check"
+    assert checked == {"kind": "indefinite_integral", "passed": 1, "rejected": 1}

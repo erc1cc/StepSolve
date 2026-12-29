@@ -31,7 +31,7 @@ UI: method cards (technique, when to use it, step count, verified badge) → ste
 
 - **Distributed systems**: an SQS job queue with job state in DynamoDB. Idempotency keys (conditional writes), retries, dead-letter queue, backpressure. A Terraform "demo fleet" of Fargate workers on the same queue for load-test demos.
 - **Operating systems**: a sandboxed SymPy process pool. Preforked workers, rlimits and cgroups for CPU, memory and time, seccomp, kill-and-replace on overrun, recycling after N jobs.
-- **Data engineering**: (1) corpus ingestion → technique tags → embeddings → pgvector; (2) usage events → S3 Parquet → nightly rollup.
+- **Data engineering**: (1) corpus ingestion → technique tags → embeddings → pgvector; (2) usage events → S3 Parquet → nightly rollup. Events are anonymous and never hold the problem; they wait in Postgres until the nightly job archives and totals each day with DuckDB (phase 9).
 - **DSA**: our own parser and canonicalizer (own HNSW index is a stretch goal).
 
 ## Security rules
@@ -47,7 +47,7 @@ UI: method cards (technique, when to use it, step count, verified badge) → ste
 | Postgres + pgvector | System of record: problems, verified solutions, methods, users and history, LLM spend; RAG embeddings |
 | Redis | Solution cache (canonical hash), rate limits |
 | DynamoDB | Job state and idempotency keys, with TTL |
-| S3 | Postgres backups, analytics Parquet |
+| S3 | Postgres backups, analytics Parquet (400 days) |
 
 ## Infrastructure: AWS us-east-2, ≤ $10/month, no Kubernetes
 

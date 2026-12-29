@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -64,6 +65,21 @@ async def body_up_to(request: Request, limit: int) -> bytes | None:
     return bytes(data)
 
 
+class Usage(Protocol):
+    def record(self, name: str, visit: str | None = None, **data: Any) -> None: ...
+
+
+def note_reading(usage: Usage, way: str, body: dict[str, Any], started: float) -> None:
+    """For the statistics: how a reading went, not what was in it."""
+    usage.record(
+        "read",
+        input=way,
+        outcome=body.get("error", "ok"),
+        count=len(body.get("problems", [])),
+        ms=(time.perf_counter() - started) * 1000,
+    )
+
+
 def outcome(read: Callable[[], list[dict[str, Any]]]) -> tuple[int, dict[str, Any]]:
     """Run a reader and put whatever happens as (HTTP status, body)."""
     from stepsolve_ai.images import BadImage  # noqa: PLC0415 - loads the image libraries
@@ -99,7 +115,11 @@ def outcome(read: Callable[[], list[dict[str, Any]]]) -> tuple[int, dict[str, An
 
 
 def reading_routes(
-    reading: Reading, handoffs: Handoffs | None, limited: Limited, per_hour: int
+    reading: Reading,
+    handoffs: Handoffs | None,
+    limited: Limited,
+    per_hour: int,
+    usage: Usage,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -127,7 +147,9 @@ def reading_routes(
             return JSONResponse(
                 status_code=413, content={"error": "too_large", "message": TOO_LARGE}
             )
+        started = time.perf_counter()
         status, body = await run_in_threadpool(outcome, lambda: reading.image(data))
+        note_reading(usage, "picture", body, started)
         return JSONResponse(status_code=status, content=body)
 
     if handoffs is None:
@@ -178,13 +200,16 @@ def reading_routes(
         except redis.RedisError:
             return down()
         code_status, body = 413, {"error": "too_large", "message": TOO_LARGE}
+        started = time.perf_counter()
         try:
             data = await body_up_to(request, MAX_IMAGE_BYTES)
             if data is not None:
+                started = time.perf_counter()  # not the upload: phones are slow at it
                 code_status, body = await run_in_threadpool(outcome, lambda: reading.image(data))
         except Exception:  # the phone went away mid-upload
             log.info("a phone's upload was cut off")
             code_status, body = 400, {"error": "cut_off", "message": "The photo didn't arrive."}
+        note_reading(usage, "phone", body, started)
         result = {"status": "done" if code_status == 200 else "failed", **body}
         try:
             await run_in_threadpool(handoffs.finish, code, number, result)

@@ -23,6 +23,7 @@ export async function fakeApi(page: Page, solve: Handler, poll?: (call: number) 
   await page.route("**/api/readyz", (route) =>
     reply(route, { status: 200, body: { status: "ready", checks: {} } }),
   );
+  await page.route("**/api/events", (route) => route.fulfill({ status: 204 }));
   await page.route("**/api/solve", (route) => {
     const latex = (route.request().postDataJSON() as { latex: string }).latex;
     sent.push(latex);

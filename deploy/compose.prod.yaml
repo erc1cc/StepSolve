@@ -105,6 +105,21 @@ services:
     mem_limit: 160m
     logging: *logging
 
+  # Phase 9: archives each finished day of usage events to S3 and totals it, then exits.
+  # The profile keeps `up` from starting it; a timer runs it every night (deploy.sh).
+  nightly:
+    image: ${API_IMAGE:?missing}
+    profiles: [nightly]
+    command: ["python", "-m", "stepsolve_analytics.nightly"]
+    environment:
+      <<: *aws
+      DATABASE_URL: postgresql://stepsolve:${POSTGRES_PASSWORD}@postgres:5432/stepsolve
+      OPS_BUCKET: ${OPS_BUCKET:-}
+    depends_on:
+      postgres: { condition: service_healthy }
+    mem_limit: 224m
+    logging: *logging
+
   worker:
     image: ${WORKER_IMAGE:?missing}
     restart: unless-stopped

@@ -75,10 +75,14 @@ resource "aws_iam_role_policy" "instance" {
         }
       },
       {
-        Sid      = "WriteBackups"
-        Effect   = "Allow"
-        Action   = "s3:PutObject"
-        Resource = "${aws_s3_bucket.ops.arn}/backups/*"
+        # Nightly: the Postgres backup, and the day's usage events (phase 9).
+        Sid    = "WriteBackups"
+        Effect = "Allow"
+        Action = "s3:PutObject"
+        Resource = [
+          "${aws_s3_bucket.ops.arn}/backups/*",
+          "${aws_s3_bucket.ops.arn}/analytics/*",
+        ]
       },
       {
         # The API sends jobs and checks the queue's depth; the worker receives, retries

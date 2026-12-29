@@ -4,7 +4,7 @@ Type, photograph or say a calculus or linear algebra problem. StepSolve shows se
 
 The full design and phase plan are in [DESIGN.md](DESIGN.md).
 
-**Status:** phase 8. A problem can be typed, read from a picture or a phone photo, or spoken (see "Pictures and speech"). Typed problems (including definite and double integrals) are solved with SymPy-only methods, each step verified, inside a sandboxed process pool. A language model (Claude Haiku 5.5 on the Claude API), shown the closest worked examples from two open textbooks, then proposes more methods; each is parsed by our own parser and checked step by step in the same sandbox, and only those that pass are added. Every method links to the textbook section that teaches it. The browser shows each verified method as a card and walks through it one step at a time, with "why?" notes, a "try it first" mode, a math palette, shareable links, recent problems and dark mode. Jobs travel over SQS with their state in DynamoDB; answers are cached in Redis and kept in Postgres. The AWS deploy (Terraform, GitHub Actions, one EC2 instance behind CloudFront) is in [DEPLOY.md](DEPLOY.md).
+**Status:** phase 9. A problem can be typed, read from a picture or a phone photo, or spoken (see "Pictures and speech"). Typed problems (including definite and double integrals) are solved with SymPy-only methods, each step verified, inside a sandboxed process pool. A language model (Claude Haiku 5.5 on the Claude API), shown the closest worked examples from two open textbooks, then proposes more methods; each is parsed by our own parser and checked step by step in the same sandbox, and only those that pass are added. Every method links to the textbook section that teaches it. The browser shows each verified method as a card and walks through it one step at a time, with "why?" notes, a "try it first" mode, a math palette, shareable links, recent problems and dark mode. How the site is used is counted anonymously (see "Usage statistics"). Jobs travel over SQS with their state in DynamoDB; answers are cached in Redis and kept in Postgres. The AWS deploy (Terraform, GitHub Actions, one EC2 instance behind CloudFront) is in [DEPLOY.md](DEPLOY.md).
 
 ## Run it locally
 
@@ -20,6 +20,7 @@ make bench         # every golden problem through the stack, then again from the
 make infra-check   # terraform fmt + validate (no AWS calls)
 make web           # the UI at http://localhost:5173 (with the stack up)
 make web-e2e       # browser tests of the UI against a fake API (Playwright)
+make stats-demo    # the usage report over made-up data (make stats: the live site)
 make corpus        # list the textbook passages the full corpus would load
 make llm-eval      # ask the real model (Claude API key) about the golden set; ~$0.10
 make read-eval     # score Claude on the 50 test pictures (Claude API key); ~$0.02
@@ -109,14 +110,27 @@ Neither pictures nor recordings are ever stored, and the student always sees wha
 
 **What isn't measured:** real students' homework photos, real phone cameras, and real people speaking. The photos are simulated; the handwriting was written on touchscreens, copying a displayed formula, from Google's [MathWriting](https://arxiv.org/abs/2404.10690) (CC BY-NC-SA 4.0); the speech test uses macOS's synthetic voices. Expect real use to go worse than these scores.
 
+### Usage statistics (phase 9)
+
+Which kinds of problem, ways of entering them and methods get used, and how fast and how often answers come. `make stats` prints the report for the live site, `make stats-demo` the same report over made-up data.
+
+1. **Record.** The page, the API and the worker each note small events, such as "a derivative was solved, 0.8 s, from the cache". `stepsolve_jobs/events.py` lists everything that can be stored: choices from fixed lists, method ids, bounded numbers. **Never the problem, an IP address, or anything typed.** The page's events carry a random id kept only in its memory, so it is gone on a refresh; there are no cookies, and a browser that sends Global Privacy Control or Do Not Track reports nothing. The API saves events from a background thread, so a student never waits for one, and a failure to save is ignored.
+2. **Archive.** Every night a job writes each finished day (UTC) to S3 as one Parquet file, totals *that file* with DuckDB, and saves the totals to Postgres (`daily_stats`). A missed night is made up the next time, and running a day again replaces it, so nothing is counted twice. Events leave Postgres after 30 days, and only once archived; the files are kept 400 days.
+3. **Report.** `make stats` copies the files from S3 and runs the same queries on your computer, over the whole period.
+
+The tests compare the SQL's totals with the same sums worked out in plain Python over made-up events.
+
+**What the numbers can't say.** "Solved unedited", for pictures and speech, is only a hint at how well they are read: a student may miss a mistake, or edit something that was read correctly. A visit is one page load, not one person. Anyone can send made-up page events (limited to 60 batches a minute per address), so treat the numbers as a guide.
+
 ## Layout
 
 | Path | What |
 |---|---|
 | `packages/core` | Parser, canonicalizer, SymPy bridge, LaTeX printer; `solve/`: methods and the verifier |
 | `packages/jobs` | Solve jobs: SQS queue, DynamoDB job state, Redis + Postgres solution cache, schema migrations |
+| `packages/analytics` | Usage statistics: events to Parquet, daily totals (DuckDB), the nightly job and the report |
 | `packages/sandbox` | The sandboxed prefork pool: rlimits, seccomp, cgroups v2, supervisor |
-| `services/api` | FastAPI app (`/api/healthz`, `/api/readyz`, `/api/solve`, `/api/jobs/<id>`, `/api/sandbox`, `/api/read/image`, `/api/read/voice`, `/api/handoff`), rate limits |
+| `services/api` | FastAPI app (`/api/healthz`, `/api/readyz`, `/api/solve`, `/api/jobs/<id>`, `/api/sandbox`, `/api/read/image`, `/api/read/voice`, `/api/handoff`, `/api/events`), rate limits |
 | `services/worker` | Runs the pool, fed from SQS; heartbeat for readiness; sends AI requests, runs check jobs, adds citations |
 | `packages/rag` | Textbook corpus: OpenStax and Hefferon readers, technique tags, embeddings, pgvector search |
 | `services/ai` | AI service: reading pictures and speech, retrieval, Claude Haiku 5.5 on the Claude API (structured outputs), the monthly spend cap |

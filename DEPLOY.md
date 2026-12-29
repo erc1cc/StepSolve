@@ -300,6 +300,34 @@ docker compose -f compose.prod.yaml exec postgres psql -U stepsolve -c "SELECT *
 
 **Settings**, under `api` in `deploy/compose.prod.yaml`: `VOICE_MONTHLY_CAP_MIN` (60), and, if you add them, `RATE_LIMIT_READ` (40 pictures) and `RATE_LIMIT_VOICE` (20 recordings) per visitor per hour. `VOICE: "off"` turns voice off.
 
+## Phase 9: usage statistics
+
+**What's new on AWS:** the server may write to an `analytics/` folder in the existing ops bucket, whose files are deleted after 400 days. There are no new services, and the files are tiny.
+
+**1. Apply**, after CI passes on your pull request and before you merge:
+```sh
+cd infra
+terraform plan    # expect: 0 to add, 2 to change, 0 to destroy
+terraform apply
+```
+The 2 to change are the server's permissions and the bucket's cleanup rules. If the plan shows anything to destroy or replace, stop and look before applying.
+
+**2. Merge.** Deploy creates the new tables and installs a second nightly timer (00:30 UTC).
+
+**3. Read the statistics**, from the day after:
+```sh
+make stats             # the last 7 days
+make stats DAYS=30
+```
+It uses your AWS login. Days are UTC, and today is never included.
+
+**Don't want to wait for the night?** From a shell on the server (see "Day to day"), this archives every finished day now:
+```sh
+docker compose -f compose.prod.yaml run --rm nightly
+```
+
+**Check the nightly job:** `systemctl list-timers 'stepsolve-*'` and `journalctl -u stepsolve-stats -n 50`, from the same shell.
+
 ## Day to day
 
 **Roll back.** Go to **Actions → Deploy → Run workflow** and enter an older commit SHA. Its images are still in ECR (the last 10 are kept), so the run only restarts them.
@@ -356,6 +384,8 @@ cd bootstrap && terraform destroy   # only if you're done for good; the bucket m
 | Voice is paused for the month | All visitors together used `VOICE_MONTHLY_CAP_MIN` minutes. It resets on the 1st (UTC). |
 | Pictures and voice both fail, typing works | Claude can't be reached: see the rows about the API key and credit, but look in `logs api`. |
 | `logs api` says `backup reader: ResourceNotFoundException` | The optional backup reader isn't set up. Harmless; or do step 4 of phase 8. |
+| `make stats` says "No statistics yet" | Normal until the night after the first visits. After that, look at the nightly job's log (phase 9). |
+| The nightly job says `AccessDenied` | `terraform apply` hasn't run for phase 9. The days are kept and archived the next night. |
 
 ## Sources for the prices above
 

@@ -14,13 +14,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any, Protocol
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
-from stepsolve_api.reading import Reading, outcome
+from stepsolve_api.reading import Reading, Usage, note_reading, outcome
 
 log = logging.getLogger("stepsolve.api")
 
@@ -79,6 +80,7 @@ def voice_routes(
     minutes: Callable[[], Minutes | None],
     allowed: Callable[[WebSocket], bool],
     within_rate: Callable[[WebSocket], bool],
+    usage: Usage,
 ) -> APIRouter:
     router = APIRouter()
     active = 0
@@ -140,6 +142,7 @@ def voice_routes(
             await socket.close(code=1008)  # before accepting: the browser sees a 403
             return
         await socket.accept()
+        started = time.perf_counter()
         try:
             if active >= AT_ONCE:
                 result = failure("busy", "Too many people are talking at once; try again shortly.")
@@ -149,6 +152,7 @@ def voice_routes(
                     result = await listen(socket)
                 finally:
                     active -= 1
+            note_reading(usage, "voice", result, started)  # its time includes the talking
             await socket.send_json(result)
             await socket.close()
         except (Cancelled, WebSocketDisconnect, RuntimeError):
