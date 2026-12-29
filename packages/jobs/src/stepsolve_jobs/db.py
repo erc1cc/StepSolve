@@ -84,6 +84,29 @@ MIGRATIONS: tuple[str, ...] = (
         recordings int NOT NULL DEFAULT 0
     );
     """,
+    # Phase 9: usage events (stepsolve_jobs.events) and the nightly job's daily totals.
+    """
+    CREATE TABLE events (
+        id    uuid PRIMARY KEY,
+        at    timestamptz NOT NULL,
+        name  text NOT NULL,                   -- solve | read | job | ai_check | ask | walk
+        visit uuid,                            -- random, forgotten when the page closes
+        data  jsonb NOT NULL
+    );
+    CREATE INDEX events_at ON events (at);
+    CREATE TABLE analytics_days (              -- days archived to S3 and totalled, UTC
+        day         date PRIMARY KEY,
+        events      int NOT NULL,
+        archived_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE daily_stats (
+        day    date NOT NULL REFERENCES analytics_days ON DELETE CASCADE,
+        metric text NOT NULL,                  -- e.g. "ask_kind" (stepsolve_analytics.rollup)
+        label  text NOT NULL DEFAULT '',       -- e.g. "derivative"
+        value  double precision NOT NULL,
+        PRIMARY KEY (day, metric, label)
+    );
+    """,
 )
 MIGRATION_LOCK = 5_210_001  # pg_advisory_lock id: one migrator at a time
 

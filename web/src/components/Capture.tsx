@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pictureIn, readImage, type ReadProblem } from "../capture";
 import { Tex } from "../Math";
+import type { InputWay } from "../track";
 import { MAX_SECONDS, startVoice, type Recording } from "../voice";
 import { PhoneHandoff } from "./PhoneHandoff";
 
@@ -9,11 +10,11 @@ type State =
   | { phase: "phone" }
   | { phase: "voice"; step: "starting" | "listening" | "thinking"; heard: string }
   | { phase: "reading"; preview: string }
-  | { phase: "read"; problems: ReadProblem[]; picked: number; preview?: string; heard?: string }
+  | { phase: "read"; way: InputWay; problems: ReadProblem[]; picked: number; preview?: string; heard?: string }
   | { phase: "failed"; message: string; preview?: string };
 
 /** Other ways to enter a problem. Each ends with it in the input box, for the student to check. */
-export function Capture({ onProblem }: { onProblem: (latex: string) => void }) {
+export function Capture({ onProblem }: { onProblem: (latex: string, way: InputWay) => void }) {
   const [state, setState] = useState<State>({ phase: "idle" });
   const [dragging, setDragging] = useState(false);
   const inflight = useRef<AbortController | null>(null);
@@ -32,10 +33,13 @@ export function Capture({ onProblem }: { onProblem: (latex: string) => void }) {
     recording.current = null;
   }, []);
 
-  const show = useCallback((problems: ReadProblem[], from: { preview?: string; heard?: string } = {}) => {
-    setState({ phase: "read", problems, picked: 0, ...from });
-    if (problems[0]) place.current(problems[0].latex);
-  }, []);
+  const show = useCallback(
+    (way: InputWay, problems: ReadProblem[], from: { preview?: string; heard?: string } = {}) => {
+      setState({ phase: "read", way, problems, picked: 0, ...from });
+      if (problems[0]) place.current(problems[0].latex, way);
+    },
+    [],
+  );
 
   const read = useCallback(
     async (picture: File) => {
@@ -47,7 +51,7 @@ export function Capture({ onProblem }: { onProblem: (latex: string) => void }) {
       try {
         const r = await readImage(picture, ctrl.signal);
         if (ctrl.signal.aborted) return;
-        if (r.ok) show(r.problems, { preview: url });
+        if (r.ok) show("picture", r.problems, { preview: url });
         else setState({ phase: "failed", message: r.message, preview: url });
       } catch {
         /* cancelled, or replaced by a newer picture */
@@ -62,7 +66,7 @@ export function Capture({ onProblem }: { onProblem: (latex: string) => void }) {
     recording.current = startVoice({
       onListening: () => setState((s) => (s.phase === "voice" ? { ...s, step: "listening" } : s)),
       onHeard: (heard) => setState((s) => (s.phase === "voice" ? { ...s, heard } : s)),
-      onDone: (problems, heard) => show(problems, { heard }),
+      onDone: (problems, heard) => show("voice", problems, { heard }),
       onError: (message) => setState({ phase: "failed", message }),
     });
   }
@@ -150,7 +154,7 @@ export function Capture({ onProblem }: { onProblem: (latex: string) => void }) {
         <span className="hint not-on-touch">You can also paste a screenshot or drop a picture anywhere.</span>
       </div>
 
-      {state.phase === "phone" && <PhoneHandoff onRead={(p) => show(p)} onClose={close} />}
+      {state.phase === "phone" && <PhoneHandoff onRead={(p) => show("phone", p)} onClose={close} />}
 
       {state.phase === "voice" && (
         <section className="capture-panel" aria-label="Say the problem">
@@ -219,7 +223,7 @@ export function Capture({ onProblem }: { onProblem: (latex: string) => void }) {
                     aria-pressed={i === state.picked}
                     onClick={() => {
                       setState({ ...state, picked: i });
-                      place.current(p.latex);
+                      place.current(p.latex, state.way);
                     }}
                   >
                     <Tex latex={p.latex} />

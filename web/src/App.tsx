@@ -23,6 +23,7 @@ import {
   type Theme,
 } from "./prefs";
 import { fetchReadiness } from "./readiness";
+import { MAX_MS, track, wayOf, type InputWay, type Put } from "./track";
 import type { Mode } from "./walkthrough";
 
 const EXAMPLES = [
@@ -58,6 +59,8 @@ export function App() {
   const [tryFirst, setTryFirst] = useState(() => loadTryFirst(store));
   const inflight = useRef<AbortController | null>(null);
   const lastInput = useRef("");
+  /** What was last put in the box for the student, and how: for the usage statistics. */
+  const put = useRef<Put | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -66,6 +69,16 @@ export function App() {
   }, [theme]);
 
   useEffect(() => saveTryFirst(store, tryFirst), [tryFirst]);
+
+  const onInput = useCallback((value: string) => {
+    setLatex(value);
+    if (!value.trim()) put.current = null; // emptied: whatever comes next is typed
+  }, []);
+
+  const fill = useCallback((text: string, way: InputWay | null) => {
+    const shown = input.current?.setValue(text) ?? text;
+    put.current = way && { way, text: normalize(shown) };
+  }, []);
 
   // Bring a fresh answer into view if it landed below the fold.
   useEffect(() => {
@@ -95,13 +108,19 @@ export function App() {
     inflight.current?.abort();
     const ctrl = new AbortController();
     inflight.current = ctrl;
-    setState({ phase: "solving", status: "sending", since: Date.now() });
+    const since = Date.now();
+    setState({ phase: "solving", status: "sending", since });
+    const way = wayOf(text, put.current);
+    if (put.current) put.current = { ...put.current, asked: true };
     try {
       const r = await solve(text, {
         signal: ctrl.signal,
         onStatus: (status) => !ctrl.signal.aborted && setState((s) => (s.phase === "solving" ? { ...s, status } : s)),
       });
       if (ctrl.signal.aborted) return;
+      const ms = Math.min(Date.now() - since, MAX_MS);
+      if (r.ok) track({ name: "ask", ...way, outcome: "ok", kind: r.value.kind, cache: r.value.cache, ms });
+      else track({ name: "ask", ...way, outcome: "failed", ms });
       if (r.ok) {
         setRecent(addRecent(store, text));
         const at = Date.now();
@@ -133,18 +152,19 @@ export function App() {
     function fromUrl() {
       const q = problemFrom(window.location.search);
       if (q) {
-        input.current?.setValue(q);
+        fill(q, "link");
+        if (put.current) put.current.text = normalize(q); // solved as the link has it
         void run(q, false);
       } else {
         inflight.current?.abort();
-        input.current?.setValue("");
+        fill("", null);
         setState({ phase: "idle" });
       }
     }
     if (problemFrom(window.location.search)) fromUrl();
     window.addEventListener("popstate", fromUrl);
     return () => window.removeEventListener("popstate", fromUrl);
-  }, [run]);
+  }, [run, fill]);
 
   useEffect(() => {
     if (state.phase !== "solving") return;
@@ -154,14 +174,18 @@ export function App() {
   }, [state.phase, cancel]);
 
   // A problem read from a picture goes in the box and waits there: the student checks it first.
-  const placeRead = useCallback((read: string) => {
-    inflight.current?.abort();
-    setState({ phase: "idle" });
-    input.current?.setValue(read);
-  }, []);
+  const placeRead = useCallback(
+    (read: string, way: InputWay) => {
+      inflight.current?.abort();
+      setState({ phase: "idle" });
+      fill(read, way);
+    },
+    [fill],
+  );
 
-  function tryExample(ex: string) {
-    input.current?.setValue(ex);
+  function tryExample(ex: string, way: InputWay) {
+    fill(ex, way);
+    if (put.current) put.current.text = normalize(ex); // solved as written, not as shown
     void run(ex);
   }
 
@@ -208,7 +232,7 @@ export function App() {
               void run(latex);
             }}
           >
-            <MathInput ref={input} onChange={setLatex} onSubmit={() => void run(latex)} />
+            <MathInput ref={input} onChange={onInput} onSubmit={() => void run(latex)} />
             <button className="btn btn-ink" type="submit" disabled={!latex.trim() || incomplete || solving}>
               {solving ? "Solving…" : "Solve"} <kbd>↵</kbd>
             </button>
@@ -225,7 +249,7 @@ export function App() {
           <div className="examples">
             <span className="eyebrow">Try</span>
             {EXAMPLES.map((ex) => (
-              <button key={ex} type="button" className="chip" onClick={() => tryExample(ex)}>
+              <button key={ex} type="button" className="chip" onClick={() => tryExample(ex, "example")}>
                 <Tex latex={ex} />
               </button>
             ))}
@@ -234,7 +258,7 @@ export function App() {
             <div className="examples recent">
               <span className="eyebrow">Recent</span>
               {recent.map((r) => (
-                <button key={r} type="button" className="chip" onClick={() => tryExample(r)}>
+                <button key={r} type="button" className="chip" onClick={() => tryExample(r, "recent")}>
                   <Tex latex={r} />
                 </button>
               ))}

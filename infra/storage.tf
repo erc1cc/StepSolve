@@ -1,5 +1,5 @@
 # ECR for the two app images and the optional image reader (ocr.tf), an S3 bucket for the
-# web app, and an "ops" bucket for deploy files and nightly Postgres backups.
+# web app, and an "ops" bucket for deploy files, nightly Postgres backups and usage statistics.
 
 resource "aws_ecr_repository" "app" {
   for_each             = toset(["api", "worker", "ocr"])
@@ -92,6 +92,16 @@ resource "aws_s3_bucket_lifecycle_configuration" "ops" {
     }
     expiration {
       days = 30
+    }
+  }
+  rule {
+    id     = "analytics"
+    status = "Enabled"
+    filter {
+      prefix = "analytics/"
+    }
+    expiration {
+      days = 400 # long enough to compare a month with the same month last year
     }
   }
 }

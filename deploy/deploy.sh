@@ -2,7 +2,7 @@
 # Runs on the EC2 instance as root, started by the Deploy workflow through SSM Run Command:
 #   deploy.sh <image-tag> <ecr-registry> <ops-bucket>
 # Pulls the two app images, writes .env from SSM Parameter Store, restarts the stack,
-# waits until the API is ready, and installs the nightly Postgres backup.
+# waits until the API is ready, and installs the nightly backup and statistics jobs.
 set -euo pipefail
 
 TAG=${1:?image tag}
@@ -38,6 +38,7 @@ POSTGRES_PASSWORD=$(param /stepsolve/postgres_password)
 ORIGIN_SECRET=$ORIGIN_SECRET
 ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY
 AWS_REGION=$REGION
+OPS_BUCKET=$OPS_BUCKET
 EOF
 mv .env.new .env
 
@@ -82,8 +83,32 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
+
+echo "== installing the nightly statistics"
+cat >/etc/systemd/system/stepsolve-stats.service <<'EOF'
+[Unit]
+Description=StepSolve usage events to S3, and daily totals
+Requires=docker.service
+After=docker.service
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/stepsolve
+ExecStart=/usr/bin/docker compose -f compose.prod.yaml run --rm -T nightly
+TimeoutStartSec=15m
+EOF
+cat >/etc/systemd/system/stepsolve-stats.timer <<'EOF'
+[Unit]
+Description=Nightly StepSolve usage statistics
+[Timer]
+OnCalendar=*-*-* 00:30:00 UTC
+RandomizedDelaySec=10m
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+
 systemctl daemon-reload
-systemctl enable --now stepsolve-backup.timer >/dev/null
+systemctl enable --now stepsolve-backup.timer stepsolve-stats.timer >/dev/null
 
 echo "== cleaning up old images"
 docker image prune -af --filter "until=168h" >/dev/null || true

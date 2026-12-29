@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -9,7 +11,7 @@ from fastapi.testclient import TestClient
 from stepsolve_api.limits import RateLimiter
 from stepsolve_api.main import Limits, create_app
 from stepsolve_api.readiness import Check
-from stepsolve_api.solving import Busy, NotFound, Progress, Unavailable
+from stepsolve_api.solving import Busy, LazyJobs, NotFound, Progress, Unavailable
 from stepsolve_jobs.contract import Answer, Job
 
 OK: dict[str, Check] = {"postgres": lambda: None}
@@ -184,3 +186,17 @@ def test_a_solution_waiting_too_long_for_ai_methods_says_done() -> None:
         jobs = FakeJobs(Answer(True, value, None, 1.0))
         body = app_with(jobs).post("/api/solve", json={"latex": r"\frac{d}{dx} x^2"}).json()
         assert body["more"] == expected and "more_since" not in body
+
+
+def test_first_requests_together_build_one_job_service() -> None:
+    built: list[FakeJobs] = []
+
+    def build() -> FakeJobs:
+        time.sleep(0.05)
+        built.append(FakeJobs())
+        return built[-1]
+
+    lazy = LazyJobs(build)
+    with ThreadPoolExecutor(6) as pool:
+        got = list(pool.map(lambda _: lazy.get(), range(6)))
+    assert len(built) == 1 and all(j is built[0] for j in got)

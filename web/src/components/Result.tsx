@@ -70,6 +70,7 @@ export function Result({ value, mode, onMode, tryFirst, onTryFirst }: Props) {
           {method && (
             <Walkthrough
               key={picked}
+              kind={value.kind}
               method={method}
               mode={mode}
               onMode={onMode}

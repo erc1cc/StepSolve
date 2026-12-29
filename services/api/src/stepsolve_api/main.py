@@ -38,6 +38,7 @@ from stepsolve_api.solving import (
     Unavailable,
     job_service,
 )
+from stepsolve_api.usage import Events, NoEvents, usage_routes
 from stepsolve_api.voice import Minutes, voice_routes
 from stepsolve_core import ParseError, canonicalize, parse
 from stepsolve_core.canonical import classify
@@ -51,6 +52,7 @@ from stepsolve_core.lexer import MAX_INPUT_CHARS
 from stepsolve_jobs.config import Settings
 from stepsolve_jobs.contract import JOB_ID, Job
 from stepsolve_jobs.db import Database
+from stepsolve_jobs.events import Recorder
 
 log = logging.getLogger("stepsolve.api")
 
@@ -174,13 +176,18 @@ def create_app(
     reading: Reading | None = None,
     transcriber: Any = None,
     minutes: Minutes | None = None,
+    events: Events | None = None,
 ) -> FastAPI:
     """With no arguments, the production app built from the environment. Tests pass
     their own checks and a fake ``jobs``; then nothing real is connected to."""
     production = jobs is None
     settings = Settings.from_env()
     client = status_client or (redis_client() if production else None)
-    db = Database(os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)) if production else None
+    url = os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)
+    db = Database(url) if production else None
+    # Its own connection: a slow write of statistics must not hold up a solution.
+    recorder = Recorder(Database(url)) if production and events is None else None
+    usage: Events = events or recorder or NoEvents()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -193,6 +200,8 @@ def create_app(
                     log.warning("migrations not applied yet (%s); retrying", exc)
                     time.sleep(min(2.0, 0.2 * (attempt + 1)))
         yield
+        if recorder is not None:
+            recorder.close()
 
     app = FastAPI(title="StepSolve API", version="0.1.0", lifespan=lifespan)
     # In production only CloudFront may call the API: it adds this header, and the
@@ -268,9 +277,21 @@ def create_app(
         doesn't parse."""
         if (blocked := limited(request, "solve", rates.solve)) is not None:
             return blocked
+        started = time.perf_counter()
+        note: dict[str, Any] = {"outcome": "failed"}
+        try:
+            return find_answer(req, request, note)
+        finally:
+            usage.record("solve", ms=(time.perf_counter() - started) * 1000, **note)
+
+    def find_answer(
+        req: SolveRequest, request: Request, note: dict[str, Any]
+    ) -> dict[str, Any] | JSONResponse:
+        """``note`` collects what the usage statistics keep about it."""
         try:
             tree = parse(req.latex)
         except ParseError as err:
+            note["outcome"] = "parse"
             return JSONResponse(
                 status_code=400,
                 content={
@@ -286,8 +307,9 @@ def create_app(
             problem_hash=canonicalize(tree).hash,
             solver=solver_fingerprint(),
         )
+        note["kind"] = classify(tree)
         ai = None
-        if ai_enabled and classify(tree) in PROPOSAL_KINDS:
+        if ai_enabled and note["kind"] in PROPOSAL_KINDS:
             ip = client_ip(request, bool(secret))
 
             def ai() -> bool:
@@ -298,9 +320,18 @@ def create_app(
         try:
             progress = app.state.jobs.submit(job, ai)
         except Busy:
+            note["outcome"] = "busy"
             return refused(503, "busy", "The solver is busy; try again shortly.", "2")
         except Unavailable:
+            note["outcome"] = "unavailable"
             return refused(503, "unavailable", "The solver can't be reached right now.", "5")
+        found = progress.answer
+        if found is None:
+            note["outcome"] = "queued"  # the worker's own event has how it went
+        else:
+            note["cache"] = progress.source
+            solved = found.ok and found.value is not None and not found.value.get("error")
+            note["outcome"] = "ok" if solved else (found.error or "failed")
         return answer_response(progress)
 
     @app.get("/api/jobs/{job_id}", response_model=None)
@@ -337,14 +368,17 @@ def create_app(
             lambda: minutes or voice_minutes(db),
             from_cloudfront,
             voice_within_rate,
+            usage,
         )
     )
+    app.include_router(usage_routes(usage, limited))
     app.include_router(
         reading_routes(
             reader,
             Handoffs(client) if client is not None else None,
             limited,
             rates.read,
+            usage,
         )
     )
 
