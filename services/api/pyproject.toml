@@ -10,11 +10,13 @@ dependencies = [
     "redis>=5.2",
     "stepsolve-core",
     "stepsolve-jobs",
+    "stepsolve-ai",
 ]
 
 [tool.uv.sources]
 stepsolve-core = { workspace = true }
 stepsolve-jobs = { workspace = true }
+stepsolve-ai = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

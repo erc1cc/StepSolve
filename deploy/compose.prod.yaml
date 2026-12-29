@@ -17,6 +17,16 @@ x-aws: &aws
   AI_QUEUE_NAME: stepsolve-ai
   JOBS_TABLE: stepsolve-jobs
 
+# The Claude API, with the key deploy.sh reads from Parameter Store. The API reads
+# pictures and speech with it, the AI service proposes methods, and both count toward one
+# monthly cap. For Bedrock instead (an account granted the model): LLM: bedrock,
+# LLM_MODEL: anthropic.claude-haiku-5-5.
+x-llm: &llm
+  LLM: anthropic
+  LLM_MODEL: claude-haiku-5-5
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  LLM_MONTHLY_CAP_USD: "5"
+
 services:
   postgres:
     image: pgvector/pgvector:pg17
@@ -58,17 +68,20 @@ services:
     image: ${API_IMAGE:?missing}
     restart: unless-stopped
     environment:
-      <<: *aws
+      <<: [*aws, *llm]
       DATABASE_URL: postgresql://stepsolve:${POSTGRES_PASSWORD}@postgres:5432/stepsolve
       REDIS_URL: redis://redis:6379/0
       ORIGIN_SECRET: ${ORIGIN_SECRET:?missing}
+      OCR_FUNCTION: stepsolve-ocr # the backup image reader; optional (infra/ocr.tf)
+      VOICE: transcribe
+      VOICE_MONTHLY_CAP_MIN: "60" # AWS bills transcription apart from the model
     # CloudFront talks plain HTTP to port 80; the security group admits only CloudFront.
     ports:
       - "80:8000"
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
-    mem_limit: 192m
+    mem_limit: 288m # phase 8: room to decode one large photo at a time
     logging: *logging
 
   # Phase 7: model-proposed methods and the textbook corpus. Same image as the API.
@@ -79,16 +92,9 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "stepsolve_ai.main"]
     environment:
-      <<: *aws
+      <<: [*aws, *llm]
       DATABASE_URL: postgresql://stepsolve:${POSTGRES_PASSWORD}@postgres:5432/stepsolve
       REDIS_URL: redis://redis:6379/0
-      # The Claude API, with the key deploy.sh reads from Parameter Store. For Bedrock
-      # instead (an account granted the model): LLM: bedrock, LLM_MODEL:
-      # anthropic.claude-haiku-5-5.
-      LLM: anthropic
-      LLM_MODEL: claude-haiku-5-5
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      LLM_MONTHLY_CAP_USD: "5"
       EMBEDDER: titan
       EMBED_REGION: us-east-2 # keep equal to embed_region in infra/variables.tf
       CORPUS: full

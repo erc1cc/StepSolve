@@ -11,9 +11,9 @@ StepSolve is a desktop web app. A student enters a single-variable calculus or i
 | Path | How |
 |---|---|
 | Typed | MathLive editor (live LaTeX like Desmos), with a palette for ∫, limits and matrices |
-| Photo / screenshot | Self-hosted open-source image-to-LaTeX OCR on Lambda; LLM vision fallback at low confidence |
-| Phone photo | Cleaned up first (HEIC, EXIF rotation, downscale, deskew, glare). QR handoff opens one camera-only phone page; the photo shows up on the desktop over a live connection |
-| Voice | AWS Transcribe → LLM → LaTeX |
+| Photo / screenshot | Claude Haiku 5.5 reads the image. A self-hosted open-source image-to-LaTeX model on Lambda is the backup when Claude is over budget or down: on the 50 test pictures it reads 40, but only 11 of the 20 handwritten ones, so it answers only when very confident (changed in phase 8: a rarely used Lambda must load its model first, which breaks the 3 s target) |
+| Phone photo | Cleaned up first (HEIC, EXIF rotation, downscale, contrast). QR handoff opens one camera-only phone page; what it reads shows up on the desktop within a second or two |
+| Voice | Streamed through the API to AWS Transcribe while the student talks → LLM → LaTeX |
 
 Every path ends on an **editable confirm screen** in the same MathLive editor. Nothing is solved until the student confirms.
 
@@ -38,7 +38,7 @@ UI: method cards (technique, when to use it, step count, verified badge) → ste
 
 - User text is **never `eval`'d**. No `sympify` on raw strings; everything goes through our parser.
 - LLM output is untrusted. It must be validated JSON, and SymPy checks its steps.
-- Uploads are capped and re-encoded (images ≤ 5 MB, audio ≤ 30 s). Redis enforces rate limits per IP and per user.
+- Uploads are capped and re-encoded (images ≤ 5 MB, audio ≤ 30 s), and never stored: they are sent to Anthropic (images) or AWS (audio) to be read, then dropped. Redis enforces rate limits per IP and per user.
 
 ## Data stores
 
@@ -47,7 +47,7 @@ UI: method cards (technique, when to use it, step count, verified badge) → ste
 | Postgres + pgvector | System of record: problems, verified solutions, methods, users and history, LLM spend; RAG embeddings |
 | Redis | Solution cache (canonical hash), rate limits |
 | DynamoDB | Job state and idempotency keys, with TTL |
-| S3 | Uploads, Postgres backups, analytics Parquet |
+| S3 | Postgres backups, analytics Parquet |
 
 ## Infrastructure: AWS us-east-2, ≤ $10/month, no Kubernetes
 
@@ -73,7 +73,7 @@ Python 3.13 + FastAPI for the API, worker and pipelines (uv workspace). TypeScri
 ## Tests
 
 - Hypothesis property tests on the canonicalizer: equivalent forms must hash the same, and different problems must not collide.
-- **Golden set of about 150 problems: 60 typed, 50 image, 40 audio.** It includes about 20 handwriting photos and about 15 voice recordings from the owner; everything else is generated. Each case is scored on **read correctly** (canonical hash matches) and **solved** (expected methods verify).
+- **Golden set: the typed problems, 50 pictures and 12 spoken phrases.** Pictures are typeset problems, half of them made to look like phone photos, plus openly licensed handwriting (MathWriting); speech is synthetic voices. That doesn't measure real students' handwriting or speech, and the README says so. (Changed in phase 8.) Each case is scored on **read correctly** (canonical hash matches) and **solved** (expected methods verify).
 - Sandbox abuse tests: loops, memory hogs, fork bombs, huge exponents.
 - Queue fault tests: a duplicate delivery runs once, a killed worker's job is retried, a poison job goes to the DLQ.
 - Playwright end-to-end tests with fake OCR and a fake LLM. k6 load tests run on demand.
@@ -89,7 +89,7 @@ Each phase is one branch and one PR, with passing tests and a "what to try" note
 5. Job queue (SQS), DynamoDB job state, Redis cache
 6. Frontend: MathLive input, method cards, walkthrough
 7. Corpus ingestion, RAG, LLM-proposed methods (Claude API; Titan embeddings on Bedrock)
-8. Photo OCR (Lambda), phone photo cleanup, QR handoff, voice (Transcribe)
+8. Photo and screenshot reading (Claude), QR handoff, voice (Transcribe), self-hosted OCR on Lambda measured against Claude
 9. Analytics pipeline
 10. `/status`, k6 runs, Fargate demo fleet
 11. Compare view; stretch goals (own HNSW, hints mode)

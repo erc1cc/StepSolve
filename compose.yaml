@@ -70,6 +70,12 @@ services:
       REDIS_URL: redis://redis:6379/0
       RATE_LIMIT_SOLVE: "2000" # make bench sends ~180 solves a minute; production keeps 30
       RATE_LIMIT_AI: "2000" # the fake model is free; production allows 10 an hour
+      RATE_LIMIT_READ: "2000"
+      RATE_LIMIT_VOICE: "2000"
+      # Phase 8: every picture and recording is read as the same problem. Production asks
+      # Claude and Amazon Transcribe.
+      LLM: fake
+      VOICE: fake
     ports:
       - "8000:8000"
     depends_on:

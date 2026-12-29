@@ -12,11 +12,12 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import redis
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request, Response, WebSocket
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from stepsolve_api.limits import RateLimiter, client_ip
+from stepsolve_api.handoff import Handoffs
+from stepsolve_api.limits import WINDOW_S, RateLimiter, client_ip
 from stepsolve_api.readiness import (
     Check,
     cached,
@@ -27,6 +28,7 @@ from stepsolve_api.readiness import (
     table_check,
     workers_check,
 )
+from stepsolve_api.reading import LazyReading, Reading, reading_routes
 from stepsolve_api.solving import (
     Busy,
     Jobs,
@@ -36,6 +38,7 @@ from stepsolve_api.solving import (
     Unavailable,
     job_service,
 )
+from stepsolve_api.voice import Minutes, voice_routes
 from stepsolve_core import ParseError, canonicalize, parse
 from stepsolve_core.canonical import classify
 from stepsolve_core.jobs import (
@@ -77,11 +80,14 @@ class SolveRequest(BaseModel):
 class Limits(BaseModel):
     """Requests per minute per IP. Polling is cheap (Redis, then one DynamoDB read).
     ``ai``: new problems per hour per IP that may also ask the model for methods (phase
-    7); past it, the solver's own methods only. Cached problems don't count."""
+    7); past it, the solver's own methods only. Cached problems don't count. ``read``:
+    pictures per hour per IP, and ``voice``: recordings (phase 8)."""
 
     solve: int = 30
     poll: int = 600
     ai: int = 10
+    read: int = 40
+    voice: int = 20
 
     @staticmethod
     def from_env() -> Limits:
@@ -89,6 +95,8 @@ class Limits(BaseModel):
             solve=int(os.environ.get("RATE_LIMIT_SOLVE", "30")),
             poll=int(os.environ.get("RATE_LIMIT_POLL", "600")),
             ai=int(os.environ.get("RATE_LIMIT_AI", "10")),
+            read=int(os.environ.get("RATE_LIMIT_READ", "40")),
+            voice=int(os.environ.get("RATE_LIMIT_VOICE", "20")),
         )
 
 
@@ -107,6 +115,30 @@ def default_checks(client: redis.Redis, settings: Settings) -> dict[str, Check]:
         "queue": cached(queue_check(settings.queue_name), ttl_s=15),
         "jobs table": cached(table_check(settings.table_name), ttl_s=15),
     }
+
+
+def reading_service(db: Database | None) -> Reading:
+    from stepsolve_ai.budget import Budget  # noqa: PLC0415 - loaded on the first use
+    from stepsolve_ai.reading import (  # noqa: PLC0415
+        ReadingService,
+        backup_from_env,
+        reader_from_env,
+    )
+
+    budget = Budget.from_env(db) if db is not None else None
+    return ReadingService(reader_from_env(), budget, backup_from_env())
+
+
+def voice_minutes(db: Database | None) -> Minutes | None:
+    from stepsolve_ai.minutes import VoiceMinutes  # noqa: PLC0415
+
+    return VoiceMinutes.from_env(db) if db is not None else None
+
+
+def default_transcriber() -> Any:
+    from stepsolve_ai.transcribe import transcriber_from_env  # noqa: PLC0415
+
+    return transcriber_from_env()
 
 
 def answer_response(p: Progress) -> JSONResponse | dict[str, Any]:
@@ -139,6 +171,9 @@ def create_app(
     origin_secret: str | None = None,
     limiter: RateLimiter | None = None,
     limits: Limits | None = None,
+    reading: Reading | None = None,
+    transcriber: Any = None,
+    minutes: Minutes | None = None,
 ) -> FastAPI:
     """With no arguments, the production app built from the environment. Tests pass
     their own checks and a fake ``jobs``; then nothing real is connected to."""
@@ -188,10 +223,12 @@ def create_app(
     rates = limits or Limits.from_env()
     ai_enabled = os.environ.get("AI", "on") != "off"
 
-    def limited(request: Request, route: str, limit: int) -> JSONResponse | None:
+    def limited(
+        request: Request, route: str, limit: int, window_s: int = WINDOW_S
+    ) -> JSONResponse | None:
         if limiter is None:
             return None
-        verdict = limiter.check(route, client_ip(request, bool(secret)), limit)
+        verdict = limiter.check(route, client_ip(request, bool(secret)), limit, window_s)
         if verdict.allowed:
             return None
         return JSONResponse(
@@ -280,6 +317,36 @@ def create_app(
         except Unavailable:
             return refused(503, "unavailable", "The solver can't be reached right now.", "5")
         return answer_response(progress)
+
+    def from_cloudfront(socket: WebSocket) -> bool:
+        """The origin check again: HTTP middleware doesn't see WebSockets."""
+        given = socket.headers.get(ORIGIN_HEADER, "")
+        return not secret or hmac.compare_digest(given.encode(), secret.encode())
+
+    def voice_within_rate(socket: WebSocket) -> bool:
+        if limiter is None:
+            return True
+        ip = client_ip(socket, bool(secret))
+        return limiter.check("voice", ip, rates.voice, window_s=3600).allowed
+
+    reader = reading or LazyReading(lambda: reading_service(db))
+    app.include_router(
+        voice_routes(
+            reader,
+            lambda: transcriber or default_transcriber(),
+            lambda: minutes or voice_minutes(db),
+            from_cloudfront,
+            voice_within_rate,
+        )
+    )
+    app.include_router(
+        reading_routes(
+            reader,
+            Handoffs(client) if client is not None else None,
+            limited,
+            rates.read,
+        )
+    )
 
     @app.get("/api/sandbox")
     def sandbox() -> dict[str, object]:

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import redis
-from fastapi import Request
+from fastapi.requests import HTTPConnection
 
 log = logging.getLogger("stepsolve.limits")
 
@@ -50,7 +50,7 @@ class RateLimiter:
         return Verdict(False, max(1, int((window + 1) * window_s - now)))
 
 
-def client_ip(request: Request, behind_cloudfront: bool) -> str:
+def client_ip(request: HTTPConnection, behind_cloudfront: bool) -> str:
     """Behind CloudFront the connection comes from CloudFront, which appends the
     viewer's address to X-Forwarded-For. Only that last entry is trustworthy: anything
     before it was sent by the client. Without CloudFront (locally), use the socket."""

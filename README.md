@@ -4,7 +4,7 @@ Type, photograph or say a calculus or linear algebra problem. StepSolve shows se
 
 The full design and phase plan are in [DESIGN.md](DESIGN.md).
 
-**Status:** phase 7. Typed problems (including definite and double integrals) are solved with SymPy-only methods, each step verified, inside a sandboxed process pool. A language model (Claude Haiku 5.5 on the Claude API), shown the closest worked examples from two open textbooks, then proposes more methods; each is parsed by our own parser and checked step by step in the same sandbox, and only those that pass are added. Every method links to the textbook section that teaches it. The browser shows each verified method as a card and walks through it one step at a time, with "why?" notes, a "try it first" mode, a math palette, shareable links, recent problems and dark mode. Jobs travel over SQS with their state in DynamoDB; answers are cached in Redis and kept in Postgres. The AWS deploy (Terraform, GitHub Actions, one EC2 instance behind CloudFront) is in [DEPLOY.md](DEPLOY.md). Phase 8 adds photo, screenshot and voice input.
+**Status:** phase 8. A problem can be typed, read from a picture or a phone photo, or spoken (see "Pictures and speech"). Typed problems (including definite and double integrals) are solved with SymPy-only methods, each step verified, inside a sandboxed process pool. A language model (Claude Haiku 5.5 on the Claude API), shown the closest worked examples from two open textbooks, then proposes more methods; each is parsed by our own parser and checked step by step in the same sandbox, and only those that pass are added. Every method links to the textbook section that teaches it. The browser shows each verified method as a card and walks through it one step at a time, with "why?" notes, a "try it first" mode, a math palette, shareable links, recent problems and dark mode. Jobs travel over SQS with their state in DynamoDB; answers are cached in Redis and kept in Postgres. The AWS deploy (Terraform, GitHub Actions, one EC2 instance behind CloudFront) is in [DEPLOY.md](DEPLOY.md).
 
 ## Run it locally
 
@@ -22,6 +22,9 @@ make web           # the UI at http://localhost:5173 (with the stack up)
 make web-e2e       # browser tests of the UI against a fake API (Playwright)
 make corpus        # list the textbook passages the full corpus would load
 make llm-eval      # ask the real model (Claude API key) about the golden set; ~$0.10
+make read-eval     # score Claude on the 50 test pictures (Claude API key); ~$0.02
+make voice-eval    # score speech end to end, macOS voices (AWS login + API key); ~$0.03
+make ocr-eval      # score the self-hosted image reader on the same pictures; free
 make down
 ```
 
@@ -30,6 +33,7 @@ make down
 In the browser: `make up`, then `make web`, and open http://localhost:5173.
 
 - **Enter a problem.** Type into the box the way you would in Desmos (`int`, `sqrt`, `lim`, `/`, `^`, `_`), or use the palette under it, which drops in a template with the cursor in its first slot; Tab moves between slots. Press Enter. The chips are ready-made examples.
+- **Or show it a picture:** choose, drop or paste one. **Your phone's camera** shows a QR code; scan it, take a photo, and the problem appears on your computer. **Your voice** listens for up to 30 seconds. Whatever was read lands in the box for you to check; nothing is solved until you press Solve. Locally these use stand-ins that always answer the same, and a phone can't open a localhost link.
 - **Pick a method** from the cards on the left (↑ and ↓ move between them). Each shows when it fits, its length and what checked it; the shortest is marked.
 - **Walk through it** with Next or → (Back or ←). "Why?" opens a step's explanation; "Show all" lists every step. **Try it first** hides each result, and the answer, until you've worked it out.
 - **The address bar** holds the problem: refresh, back and forward, and a copied link all reopen it. Your last 10 problems stay under **Recent** (in this browser only). The top bar switches between automatic, light and dark.
@@ -92,6 +96,19 @@ Locally, [ElasticMQ](https://github.com/softwaremill/elasticmq) stands in for SQ
 
 The corpus (`packages/rag`): the chapters of OpenStax *Calculus* (CNXML and MathML) and Hefferon's *Linear Algebra* (LaTeX) that the solver covers, read at pinned commits and split into 806 passages: worked examples, rules and explanations. Each is tagged by rules on its section and title with the problem kinds and solver methods it is about, which is also how each SymPy method finds the passage it cites.
 
+### Pictures and speech (phase 8)
+
+Neither pictures nor recordings are ever stored, and the student always sees what was read before it is solved.
+
+- **Pictures** are decoded once, stripped of metadata, shrunk to 1568 px and sent to Claude Haiku 5.5, which returns up to six problems in LaTeX. Each goes through our own parser, so the page can say when the solver can't take one.
+- **Phone handoff:** the QR code holds a random code, valid for 10 minutes and kept in Redis. The phone can only send photos with it; reading the result takes a second secret that only the computer has.
+- **Speech** streams over a WebSocket to the API and on to Amazon Transcribe, words appearing as they are heard; Claude then writes the transcript as LaTeX. Recordings stop at 30 seconds, and all of them together at `VOICE_MONTHLY_CAP_MIN` minutes a month.
+- **Backup reader:** when Claude is over its monthly cap or down, pictures go to an open-source model ([Pix2Text MFR 1.5](https://huggingface.co/breezedeus/pix2text-mfr-1.5), MIT) in a Lambda (`services/ocr`), if it is set up. It is used only when its confidence is at least 0.98.
+
+**How well does it read?** `golden/images` has 50 pictures: 15 clean screenshots, 15 typeset problems made to look like phone photos, and 20 formulas in real handwriting. The open-source model reads 14, 15 and 11 of them correctly (40 of 50). That is why it is only the backup: it handles print well but handwriting poorly, reads one formula per picture, and is often sure of its mistakes. With the 0.98 cutoff it answered 30 of the 50 pictures, all correctly, though the cutoff was chosen on those same pictures.
+
+**What isn't measured:** real students' homework photos, real phone cameras, and real people speaking. The photos are simulated; the handwriting was written on touchscreens, copying a displayed formula, from Google's [MathWriting](https://arxiv.org/abs/2404.10690) (CC BY-NC-SA 4.0); the speech test uses macOS's synthetic voices. Expect real use to go worse than these scores.
+
 ## Layout
 
 | Path | What |
@@ -99,16 +116,20 @@ The corpus (`packages/rag`): the chapters of OpenStax *Calculus* (CNXML and Math
 | `packages/core` | Parser, canonicalizer, SymPy bridge, LaTeX printer; `solve/`: methods and the verifier |
 | `packages/jobs` | Solve jobs: SQS queue, DynamoDB job state, Redis + Postgres solution cache, schema migrations |
 | `packages/sandbox` | The sandboxed prefork pool: rlimits, seccomp, cgroups v2, supervisor |
-| `services/api` | FastAPI app (`/api/healthz`, `/api/readyz`, `/api/solve`, `/api/jobs/<id>`, `/api/sandbox`), rate limits |
+| `services/api` | FastAPI app (`/api/healthz`, `/api/readyz`, `/api/solve`, `/api/jobs/<id>`, `/api/sandbox`, `/api/read/image`, `/api/read/voice`, `/api/handoff`), rate limits |
 | `services/worker` | Runs the pool, fed from SQS; heartbeat for readiness; sends AI requests, runs check jobs, adds citations |
 | `packages/rag` | Textbook corpus: OpenStax and Hefferon readers, technique tags, embeddings, pgvector search |
-| `services/ai` | AI service: retrieval, Claude Haiku 5.5 on the Claude API (structured outputs), the monthly spend cap |
+| `services/ai` | AI service: reading pictures and speech, retrieval, Claude Haiku 5.5 on the Claude API (structured outputs), the monthly spend cap |
+| `services/ocr` | The backup image reader: an open-source model on ONNX Runtime, as a Lambda image |
+| `golden/images.json`, `golden/images/` | Image golden set: 50 pictures and the problem in each (made by `scripts/make_images.py`) |
+| `golden/spoken.json` | Spoken golden set: 12 phrases and the problem each means |
 | `golden/typed.json` | Typed golden set: input, kind, methods that must verify, expected answer |
 | `web` | React + TypeScript frontend (Vite): `src/components/` (method cards, walkthrough, palette), pure logic in `src/walkthrough.ts` and `src/prefs.ts`, Playwright tests in `e2e/` |
 | `compose.yaml` | Local stack |
 | `deploy/` | What runs on the EC2 instance: `compose.prod.yaml`, `deploy.sh`, nightly `backup.sh` |
-| `infra/` | Terraform: VPC, EC2, CloudFront, S3, ECR, SSM secrets, GitHub OIDC role, budget, SQS + DynamoDB + dead-letter alarm (`queue.tf`); `bootstrap/` makes the state bucket |
+| `infra/` | Terraform: VPC, EC2, CloudFront, S3, ECR, SSM secrets, GitHub OIDC role, budget, SQS + DynamoDB + dead-letter alarm (`queue.tf`), the optional backup reader (`ocr.tf`); `bootstrap/` makes the state bucket |
 | `.github/workflows/` | `ci.yml` (lint, tests, sandbox, smoke, terraform) and `deploy.yml` (images → ECR, web → S3, SSM restart, smoke test) |
 | `scripts/smoke.sh` | Waits for readiness, then solves a problem end to end |
 | `scripts/bench_solve.py` | End-to-end timings over the golden set: misses, then cache hits |
+| `scripts/read_eval.py`, `scripts/voice_eval.py` | `make read-eval`, `make ocr-eval`, `make voice-eval`: how often pictures and speech are read correctly |
 | `scripts/llm_eval.py` | `make llm-eval`: how many of the real model's proposed methods pass the check, and the cost |

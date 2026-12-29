@@ -1,8 +1,8 @@
-# ECR for the two app images, an S3 bucket for the web app, and an "ops" bucket for
-# deploy files and nightly Postgres backups.
+# ECR for the two app images and the optional image reader (ocr.tf), an S3 bucket for the
+# web app, and an "ops" bucket for deploy files and nightly Postgres backups.
 
 resource "aws_ecr_repository" "app" {
-  for_each             = toset(["api", "worker"])
+  for_each             = toset(["api", "worker", "ocr"])
   name                 = "${local.name}-${each.key}"
   image_tag_mutability = "IMMUTABLE"
   force_delete         = true # `terraform destroy` shouldn't stall on old images
@@ -17,11 +17,11 @@ resource "aws_ecr_lifecycle_policy" "app" {
   policy = jsonencode({
     rules = [{
       rulePriority = 1
-      description  = "Keep the last 10 images (rollback range); storage is billed per GB"
+      description  = "Keep the last ${each.key == "ocr" ? 3 : 10} images (rollback range); storage is billed per GB"
       selection = {
         tagStatus   = "any"
         countType   = "imageCountMoreThan"
-        countNumber = 10
+        countNumber = each.key == "ocr" ? 3 : 10 # the image reader is about 0.5 GB
       }
       action = { type = "expire" }
     }]

@@ -76,6 +76,14 @@ MIGRATIONS: tuple[str, ...] = (
         output_tokens bigint NOT NULL DEFAULT 0
     );
     """,
+    # Phase 8: seconds of speech transcribed each month.
+    """
+    CREATE TABLE voice_usage (
+        month      text PRIMARY KEY,           -- "2027-01", UTC
+        seconds    real NOT NULL DEFAULT 0,
+        recordings int NOT NULL DEFAULT 0
+    );
+    """,
 )
 MIGRATION_LOCK = 5_210_001  # pg_advisory_lock id: one migrator at a time
 

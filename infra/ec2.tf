@@ -135,6 +135,21 @@ resource "aws_iam_role_policy" "instance" {
         Action   = "bedrock:InvokeModel"
         Resource = "arn:aws:bedrock:${var.embed_region}::foundation-model/amazon.titan-embed-text-v2:0"
       },
+      {
+        # Phase 8: spoken problems. Live transcription only (it stores nothing), and AWS
+        # offers no narrower resource for it. The app caps the minutes per month.
+        Sid      = "Transcribe"
+        Effect   = "Allow"
+        Action   = "transcribe:StartStreamTranscriptionWebSocket"
+        Resource = "*"
+      },
+      {
+        # Phase 8: the backup image reader (ocr.tf). Harmless while it doesn't exist.
+        Sid      = "InvokeOcr"
+        Effect   = "Allow"
+        Action   = "lambda:InvokeFunction"
+        Resource = "arn:aws:lambda:${var.region}:${local.account_id}:function:${local.name}-ocr"
+      },
     ]
   })
 }

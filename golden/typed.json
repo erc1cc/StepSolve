@@ -1,5 +1,5 @@
 {
-  "about": "Typed golden set. Each case must parse to `kind`, every id in `methods` must be among the verified methods (an id matches its numbered variants: u_substitution matches u_substitution_1), and the answer must match. Answer forms: value (equal to the answer), antiderivative (same derivative), solutions (same set of numbers), system (variable -> value), matrix. Image and audio cases (phase 8) will point at these by id.",
+  "about": "Typed golden set. Each case must parse to `kind`, every id in `methods` must be among the verified methods (an id matches its numbered variants: u_substitution matches u_substitution_1), and the answer must match. Answer forms: value (equal to the answer), antiderivative (same derivative), solutions (same set of numbers), system (variable -> value), matrix. Pictures and speech have their own sets: images.json and spoken.json.",
   "cases": [
     {"id": "int-poly", "input": "\\int 3x^2 + 2x - 5 \\, dx", "kind": "indefinite_integral", "methods": ["basic"], "answer": {"antiderivative": "x^3 + x^2 - 5x"}},
     {"id": "int-usub-cos", "input": "\\int x\\cos(x^2)\\,dx", "kind": "indefinite_integral", "methods": ["u_substitution"], "answer": {"antiderivative": "\\frac{1}{2}\\sin(x^2)"}},

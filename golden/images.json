@@ -1,0 +1,285 @@
+{
+ "about": "Image golden set. Each picture should be read as `latex`: same canonical form. Made by scripts/make_images.py. Handwriting: MathWriting (Google), CC BY-NC-SA 4.0, https://arxiv.org/abs/2404.10690, redrawn as pictures.",
+ "cases": [
+  {
+   "file": "screenshot-int-poly.jpg",
+   "style": "screenshot",
+   "latex": "\\int 3x^2 + 2x - 5 \\, dx",
+   "typed": "int-poly"
+  },
+  {
+   "file": "photo-int-usub-cos.jpg",
+   "style": "photo",
+   "latex": "\\int x\\cos(x^2)\\,dx",
+   "typed": "int-usub-cos"
+  },
+  {
+   "file": "screenshot-int-parts-xex.jpg",
+   "style": "screenshot",
+   "latex": "\\int x e^x\\,dx",
+   "typed": "int-parts-xex"
+  },
+  {
+   "file": "photo-def-usub.jpg",
+   "style": "photo",
+   "latex": "\\int_0^1 x e^{x^2} dx",
+   "typed": "def-usub"
+  },
+  {
+   "file": "screenshot-def-sin3.jpg",
+   "style": "screenshot",
+   "latex": "\\int_0^{\\pi} \\sin^3 x \\,dx",
+   "typed": "def-sin3"
+  },
+  {
+   "file": "photo-def-poly.jpg",
+   "style": "photo",
+   "latex": "\\int_0^2 x^2 dx",
+   "typed": "def-poly"
+  },
+  {
+   "file": "screenshot-der-product.jpg",
+   "style": "screenshot",
+   "latex": "\\frac{d}{dx} x^2 \\sin x",
+   "typed": "der-product"
+  },
+  {
+   "file": "photo-der-quotient.jpg",
+   "style": "photo",
+   "latex": "\\frac{d}{dx}\\frac{x^2+1}{x-1}",
+   "typed": "der-quotient"
+  },
+  {
+   "file": "screenshot-der-xx.jpg",
+   "style": "screenshot",
+   "latex": "\\frac{d}{dx} x^x",
+   "typed": "der-xx"
+  },
+  {
+   "file": "photo-lim-factor.jpg",
+   "style": "photo",
+   "latex": "\\lim_{x \\to 1} \\frac{x^2-1}{x-1}",
+   "typed": "lim-factor"
+  },
+  {
+   "file": "screenshot-lim-direct.jpg",
+   "style": "screenshot",
+   "latex": "\\lim_{x\\to 2} (x^2+3x)",
+   "typed": "lim-direct"
+  },
+  {
+   "file": "photo-lim-infinity.jpg",
+   "style": "photo",
+   "latex": "\\lim_{x\\to\\infty} \\frac{3x^2+1}{x^2-5}",
+   "typed": "lim-infinity"
+  },
+  {
+   "file": "screenshot-eq-linear.jpg",
+   "style": "screenshot",
+   "latex": "2x+3=7",
+   "typed": "eq-linear"
+  },
+  {
+   "file": "photo-eq-linear-both.jpg",
+   "style": "photo",
+   "latex": "3x - 5 = x + 9",
+   "typed": "eq-linear-both"
+  },
+  {
+   "file": "screenshot-eq-quadratic.jpg",
+   "style": "screenshot",
+   "latex": "x^2-5x+6=0",
+   "typed": "eq-quadratic"
+  },
+  {
+   "file": "photo-sys-2x2.jpg",
+   "style": "photo",
+   "latex": "x+y=3, x-y=1",
+   "typed": "sys-2x2"
+  },
+  {
+   "file": "screenshot-sys-2x2-b.jpg",
+   "style": "screenshot",
+   "latex": "2x+3y=7, 4x-y=7",
+   "typed": "sys-2x2-b"
+  },
+  {
+   "file": "photo-sys-3x3.jpg",
+   "style": "photo",
+   "latex": "x+y+z=6, 2x-y+z=3, x+2y-z=2",
+   "typed": "sys-3x3"
+  },
+  {
+   "file": "screenshot-sys-matrix.jpg",
+   "style": "screenshot",
+   "latex": "\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\\begin{pmatrix}x\\\\y\\end{pmatrix}=\\begin{pmatrix}5\\\\6\\end{pmatrix}",
+   "typed": "sys-matrix"
+  },
+  {
+   "file": "photo-det-2x2.jpg",
+   "style": "photo",
+   "latex": "\\det\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}",
+   "typed": "det-2x2"
+  },
+  {
+   "file": "screenshot-det-3x3.jpg",
+   "style": "screenshot",
+   "latex": "\\det\\begin{pmatrix}2&0&1\\\\1&3&2\\\\1&1&2\\end{pmatrix}",
+   "typed": "det-3x3"
+  },
+  {
+   "file": "photo-det-vmatrix.jpg",
+   "style": "photo",
+   "latex": "\\begin{vmatrix}3&1\\\\2&5\\end{vmatrix}",
+   "typed": "det-vmatrix"
+  },
+  {
+   "file": "screenshot-inv-2x2.jpg",
+   "style": "screenshot",
+   "latex": "\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}^{-1}",
+   "typed": "inv-2x2"
+  },
+  {
+   "file": "photo-inv-3x3.jpg",
+   "style": "photo",
+   "latex": "\\begin{pmatrix}2&0&1\\\\1&3&2\\\\1&1&2\\end{pmatrix}^{-1}",
+   "typed": "inv-3x3"
+  },
+  {
+   "file": "screenshot-transpose.jpg",
+   "style": "screenshot",
+   "latex": "\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}^T",
+   "typed": "transpose"
+  },
+  {
+   "file": "photo-expr-factor.jpg",
+   "style": "photo",
+   "latex": "x^2+2x+1",
+   "typed": "expr-factor"
+  },
+  {
+   "file": "screenshot-expr-simplify.jpg",
+   "style": "screenshot",
+   "latex": "\\frac{x^2-1}{x-1}",
+   "typed": "expr-simplify"
+  },
+  {
+   "file": "photo-dbl-triangle.jpg",
+   "style": "photo",
+   "latex": "\\int_0^1\\int_0^x xy\\,dy\\,dx",
+   "typed": "dbl-triangle"
+  },
+  {
+   "file": "screenshot-dbl-swap-ey2.jpg",
+   "style": "screenshot",
+   "latex": "\\int_0^1\\int_x^1 e^{y^2}\\,dy\\,dx",
+   "typed": "dbl-swap-ey2"
+  },
+  {
+   "file": "photo-dbl-swap-sqrt.jpg",
+   "style": "photo",
+   "latex": "\\int_0^1\\int_{\\sqrt{y}}^{1} \\sqrt{x^3+1}\\,dx\\,dy",
+   "typed": "dbl-swap-sqrt"
+  },
+  {
+   "file": "hand-00235ec3dee919dd.jpg",
+   "style": "handwriting",
+   "latex": "\\int_{0}^{\\infty}\\frac{sin(x)}{x}dx"
+  },
+  {
+   "file": "hand-003169384315282b.jpg",
+   "style": "handwriting",
+   "latex": "\\int x^{s}\\phi(x)dx"
+  },
+  {
+   "file": "hand-006fb32b84a99137.jpg",
+   "style": "handwriting",
+   "latex": "\\begin{bmatrix} 1 & 1 \\\\ 0 & 1 \\end{bmatrix}"
+  },
+  {
+   "file": "hand-00a32b900a4aa32f.jpg",
+   "style": "handwriting",
+   "latex": "\\begin{pmatrix}0\\\\1\\end{pmatrix}"
+  },
+  {
+   "file": "hand-01927fe0f1d3c23d.jpg",
+   "style": "handwriting",
+   "latex": "\\begin{pmatrix} 0 & 1 \\\\ -1 & 0\\\\ \\end{pmatrix}"
+  },
+  {
+   "file": "hand-007a639f47c479d0.jpg",
+   "style": "handwriting",
+   "latex": "\\sqrt[3]z"
+  },
+  {
+   "file": "hand-008f588f1c25ce16.jpg",
+   "style": "handwriting",
+   "latex": "v_y \\sqrt{v_x^2 +v_y^2}"
+  },
+  {
+   "file": "hand-0114d751a72fd56b.jpg",
+   "style": "handwriting",
+   "latex": "y=c_{1}e^{x}+xe^{x}"
+  },
+  {
+   "file": "hand-017a79eea7fa5f63.jpg",
+   "style": "handwriting",
+   "latex": "(l_{1}+l_{2})^{\\theta}=l_{1}^{\\theta}+l_{2}^{\\theta}"
+  },
+  {
+   "file": "hand-01a595d8d764a7b7.jpg",
+   "style": "handwriting",
+   "latex": "f_{c}=\\frac{1}{2\\pi C(R+S)}"
+  },
+  {
+   "file": "hand-002ae6d5dd4173e4.jpg",
+   "style": "handwriting",
+   "latex": "x_{1}-x_{2}+x_{0}=0"
+  },
+  {
+   "file": "hand-00fcddfee1ebfee6.jpg",
+   "style": "handwriting",
+   "latex": "2sin(x/2)"
+  },
+  {
+   "file": "hand-01292cf19c2c9c7c.jpg",
+   "style": "handwriting",
+   "latex": "u=1+l^{2}+m^{2}"
+  },
+  {
+   "file": "hand-01d4d9a9dc145333.jpg",
+   "style": "handwriting",
+   "latex": "K_{m}=\\frac{1}{2}(k_{1}+k_{2})"
+  },
+  {
+   "file": "hand-024279a4b8037bae.jpg",
+   "style": "handwriting",
+   "latex": "f(y)=2+2y+y^{2}"
+  },
+  {
+   "file": "hand-0255dc5b14261907.jpg",
+   "style": "handwriting",
+   "latex": "1+x+\\frac{x^{2}}{2}"
+  },
+  {
+   "file": "hand-0276c02c9b9222e9.jpg",
+   "style": "handwriting",
+   "latex": "f^{-1}(y)=\\sqrt{y}"
+  },
+  {
+   "file": "hand-02c39c1be9d660b7.jpg",
+   "style": "handwriting",
+   "latex": "1-4\\pi r^{3}/3V"
+  },
+  {
+   "file": "hand-02de91b624143438.jpg",
+   "style": "handwriting",
+   "latex": "y^{2}=x^{3}-n^{2}x"
+  },
+  {
+   "file": "hand-0333d9584ff7c0d0.jpg",
+   "style": "handwriting",
+   "latex": "f^{-1}(x)=\\frac{1}{f(x)}"
+  }
+ ]
+}
