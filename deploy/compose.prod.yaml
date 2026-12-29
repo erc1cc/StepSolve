@@ -73,7 +73,10 @@ services:
       REDIS_URL: redis://redis:6379/0
       ORIGIN_SECRET: ${ORIGIN_SECRET:?missing}
       OCR_FUNCTION: stepsolve-ocr # the backup image reader; optional (infra/ocr.tf)
-      VOICE: transcribe
+      # The browser turns speech into words (phase 11). Amazon Transcribe is only for browsers
+      # that can't, and AWS's Free plan blocks it: after upgrading the account, "transcribe"
+      # turns it on.
+      VOICE: "off"
       VOICE_MONTHLY_CAP_MIN: "60" # AWS bills transcription apart from the model
     # CloudFront talks plain HTTP to port 80; the security group admits only CloudFront.
     ports:

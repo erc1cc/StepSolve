@@ -390,6 +390,7 @@ def create_app(
             limited,
             rates.read,
             usage,
+            rates.voice,
         )
     )
 

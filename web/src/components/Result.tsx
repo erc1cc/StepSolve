@@ -2,7 +2,9 @@ import { useState } from "react";
 import type { Solution } from "../api";
 import { kindLabel } from "../latex";
 import { Tex } from "../Math";
+import { partner } from "../compare";
 import type { Mode } from "../walkthrough";
+import { Compare } from "./Compare";
 import { MethodCards } from "./MethodCards";
 import { Walkthrough } from "./Walkthrough";
 
@@ -19,6 +21,7 @@ export function Result({ value, mode, onMode, tryFirst, onTryFirst }: Props) {
   const [copied, setCopied] = useState(false);
   // "Try it first" would be pointless with the answer printed at the top.
   const [answerShown, setAnswerShown] = useState(false);
+  const [pair, setPair] = useState<[number, number] | null>(null); // being compared
   const method = value.methods[picked];
   const ms = value.timings_ms.total;
   const cached = value.cache !== undefined && value.cache !== "solved";
@@ -64,9 +67,27 @@ export function Result({ value, mode, onMode, tryFirst, onTryFirst }: Props) {
 
       {value.methods.length === 0 ? (
         <p className="muted">No step-by-step method covers this one yet, so only the answer is shown.</p>
+      ) : pair ? (
+        <Compare
+          methods={value.methods}
+          pair={pair}
+          onPair={setPair}
+          onWalk={(i) => {
+            setPicked(i);
+            setPair(null);
+          }}
+          onClose={() => setPair(null)}
+          tryFirst={tryFirst}
+        />
       ) : (
         <div className="body">
-          <MethodCards methods={value.methods} picked={picked} onPick={setPicked} more={value.more} />
+          <MethodCards
+            methods={value.methods}
+            picked={picked}
+            onPick={setPicked}
+            onCompare={() => setPair([picked, partner(picked, value.methods.length)])}
+            more={value.more}
+          />
           {method && (
             <Walkthrough
               key={picked}

@@ -7,6 +7,7 @@ type Props = {
   methods: Method[];
   picked: number;
   onPick: (i: number) => void;
+  onCompare: () => void;
   /** AI methods: "pending" while they are being written and checked. */
   more?: "pending" | "done" | "off";
 };
@@ -15,7 +16,7 @@ type Props = {
  * One card per verified method: the technique, when it fits, how long it is and what
  * checked it. ↑ and ↓ move between cards (one tab stop for the whole list).
  */
-export function MethodCards({ methods, picked, onPick, more }: Props) {
+export function MethodCards({ methods, picked, onPick, onCompare, more }: Props) {
   const fewest = fewestSteps(methods);
   const cards = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -30,7 +31,14 @@ export function MethodCards({ methods, picked, onPick, more }: Props) {
 
   return (
     <nav className="methods" aria-label="Methods">
-      <p className="eyebrow">{plural(methods.length, "method")}</p>
+      <div className="methods-top">
+        <p className="eyebrow">{plural(methods.length, "method")}</p>
+        {methods.length > 1 && (
+          <button type="button" className="link-btn mono" onClick={onCompare}>
+            Compare two
+          </button>
+        )}
+      </div>
       <div className="method-list" onKeyDown={onKeyDown}>
         {methods.map((m, i) => {
           const checks = checksOf(m);
