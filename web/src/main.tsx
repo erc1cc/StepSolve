@@ -4,9 +4,14 @@ import "./app.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { phoneCode } from "./capture";
+import { PhonePage } from "./PhonePage";
+
+// A phone that scanned a desktop's QR code gets the camera page instead.
+const code = phoneCode(window.location.hash);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    {code ? <PhonePage code={code} /> : <App />}
   </StrictMode>,
 );

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { solve, watchMore, type Solution, type SolveError } from "./api";
+import { Capture } from "./components/Capture";
 import { Palette } from "./components/Palette";
 import { Result } from "./components/Result";
 import { Failure, Solving, type Waiting } from "./components/States";
@@ -152,6 +153,13 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [state.phase, cancel]);
 
+  // A problem read from a picture goes in the box and waits there: the student checks it first.
+  const placeRead = useCallback((read: string) => {
+    inflight.current?.abort();
+    setState({ phase: "idle" });
+    input.current?.setValue(read);
+  }, []);
+
   function tryExample(ex: string) {
     input.current?.setValue(ex);
     void run(ex);
@@ -186,7 +194,7 @@ export function App() {
 
       <main className="wrap" id="problem">
         <section className="ask">
-          <p className="eyebrow">Type a problem</p>
+          <p className="eyebrow">Type, photograph or say a problem</p>
           <h1>See every way to solve it.</h1>
           <p className="lede">
             Pick a method and follow it step by step. Every step is checked by a computer algebra
@@ -211,6 +219,8 @@ export function App() {
               ? "Fill in the empty boxes first (Tab moves between them)."
               : "Or type it: int, sqrt, lim and / format as you go; _ and ^ add bounds. Separate equations with commas."}
           </p>
+
+          <Capture onProblem={placeRead} />
 
           <div className="examples">
             <span className="eyebrow">Try</span>

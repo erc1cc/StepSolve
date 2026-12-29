@@ -1,4 +1,4 @@
-.PHONY: setup check test lint web-check web-e2e web up down smoke sandbox-test infra-check queue-test bench llm-eval corpus
+.PHONY: setup check test lint web-check web-e2e web up down smoke sandbox-test infra-check queue-test bench llm-eval read-eval voice-eval ocr-eval corpus
 
 setup:            ## Install Python and web dependencies
 	uv sync --all-packages
@@ -44,6 +44,19 @@ bench: up         ## Time every golden problem through the stack, then again fro
 
 llm-eval:         ## Ask the real model (Claude API key) about the golden problems; costs ~$0.10
 	uv run python scripts/llm_eval.py
+
+read-eval:        ## Score Claude on the image golden set (Claude API key); costs ~$0.02
+	uv run python scripts/read_eval.py claude
+
+voice-eval:       ## Score speech end to end: macOS voices, Transcribe, Claude (AWS login + API key); ~$0.03
+	uv run python scripts/voice_eval.py
+
+ocr-eval:         ## Score the self-hosted image reader inside its Lambda image; free
+	docker build -q -t stepsolve-ocr services/ocr
+	mkdir -p .ocr-model
+	docker run --rm -v "$(CURDIR)/.ocr-model:/out" --entrypoint cp stepsolve-ocr -r /opt/model/. /out/
+	MODEL_DIR=.ocr-model uv run --with-requirements services/ocr/requirements.txt \
+		python scripts/read_eval.py open-source
 
 corpus:           ## List the textbook passages the full corpus would load (downloads the books once)
 	uv run python -m stepsolve_rag.ingest --list

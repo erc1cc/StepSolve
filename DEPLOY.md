@@ -45,6 +45,7 @@ GitHub Actions ──OIDC──> ECR (images), S3, SSM Run Command (deploys)
 | ECR, S3, SSM, CloudFront at portfolio traffic | ~$0.20 | ~$0.20 |
 | SQS, DynamoDB, CloudWatch alarm, SNS email (phase 5) | < $0.10 | < $0.10 |
 | Claude Haiku 5.5 (Claude API, billed by Anthropic) and Titan embeddings (Bedrock) (phase 7) | cents; **the app stops at $5** | same |
+| Voice (Amazon Transcribe) and the backup image reader (phase 8) | cents; **voice stops at 60 minutes a month** | same |
 | **Total** | **≈ $7** + AI | **≈ $11** + AI |
 
 **AI spending.** Each new problem costs about a tenth of a cent with Haiku 5.5, and a problem asked again costs nothing, so at portfolio traffic expect cents a month. The app itself refuses new model calls once the month's spending reaches `LLM_MONTHLY_CAP_USD` (`deploy/compose.prod.yaml`, $5), and only then. Lower it if you want the hard ceiling closer to your budget.
@@ -254,6 +255,51 @@ docker compose -f compose.prod.yaml exec postgres psql -U stepsolve -c "SELECT *
 
 **Settings.** Under `ai` in `deploy/compose.prod.yaml`: `LLM_MONTHLY_CAP_USD`, `LLM_MODEL` and `LLM_EFFORT` (`low`, `medium` or `high`; add it to change from `medium`). To use Claude on Bedrock instead, once AWS grants your account the model: `LLM: bedrock` and `LLM_MODEL: anthropic.claude-haiku-5-5` (the IAM permission is already there). On the API, `RATE_LIMIT_AI` is how many new problems per visitor per hour may ask the model (10 unless you add it under `api`).
 
+## Phase 8: pictures, phone photos and voice
+
+**What's new on AWS:**
+- the server may stream speech to Amazon Transcribe, and call one Lambda function;
+- an ECR repository, `stepsolve-ocr`, for the backup image reader;
+- optionally, that reader itself, as a Lambda function.
+
+Pictures and speech use the Claude API key from phase 7 and count towards the same `LLM_MONTHLY_CAP_USD`.
+
+**1. Apply**, after CI passes on your branch and before you merge:
+```sh
+cd infra
+terraform plan    # expect: 2 to add, 2 to change, 0 to destroy
+terraform apply
+```
+The 2 to add are the ECR repository and its cleanup rule. The 2 to change are the permissions of the server and of GitHub Actions. If the plan shows anything to destroy or replace, stop and look before applying.
+
+**2. Merge and push.** Deploy builds as usual, plus a new `ocr` job (a few minutes the first time; skipped later unless `services/ocr` changes).
+
+**3. Try it** on the live site:
+- Paste a screenshot of a problem. It should appear in the box, with "Is this right?" below it.
+- Click **Your voice**, allow the microphone, and say "the integral of x squared, d x".
+- Click **Your phone's camera** and scan the code. This one needs a phone; skip it if you like.
+
+**4. Turn on the backup reader** (optional, any time later). It reads pictures only when Claude can't. Open the Deploy run in GitHub; the `ocr` job's summary shows a line like `ocr_image_tag = "3f2a..."`. Put that line in `infra/terraform.tfvars`, then:
+```sh
+cd infra
+terraform plan    # expect: 4 to add, 0 to change, 0 to destroy
+terraform apply
+```
+The app already knows its name, so there is nothing to redeploy. Test it with `aws lambda invoke`:
+```sh
+python3 -c 'import base64,json; print(json.dumps({"image": base64.b64encode(open("golden/images/screenshot-int-parts-xex.jpg","rb").read()).decode()}))' > /tmp/in.json
+aws lambda invoke --region us-east-2 --function-name stepsolve-ocr \
+  --cli-binary-format raw-in-base64-out --payload file:///tmp/in.json /tmp/out.json && cat /tmp/out.json
+```
+To turn it off, set `ocr_image_tag = ""` and apply. When `services/ocr` changes, the job prints a new tag; repeat this step to use it.
+
+**See how much voice has been used this month:**
+```sh
+docker compose -f compose.prod.yaml exec postgres psql -U stepsolve -c "SELECT * FROM voice_usage"
+```
+
+**Settings**, under `api` in `deploy/compose.prod.yaml`: `VOICE_MONTHLY_CAP_MIN` (60), and, if you add them, `RATE_LIMIT_READ` (40 pictures) and `RATE_LIMIT_VOICE` (20 recordings) per visitor per hour. `VOICE: "off"` turns voice off.
+
 ## Day to day
 
 **Roll back.** Go to **Actions → Deploy → Run workflow** and enter an older commit SHA. Its images are still in ECR (the last 10 are kept), so the run only restarts them.
@@ -306,6 +352,10 @@ cd bootstrap && terraform destroy   # only if you're done for good; the bucket m
 | With `LLM: bedrock`, `logs ai` says `not available for this account` or `does not exist` | AWS hasn't granted the account Anthropic models on Bedrock. Use the Claude API (the default) or ask AWS Support. |
 | `logs ai` says `corpus load failed` | The server couldn't reach GitHub or GitLab to download the books, or Titan Text Embeddings V2 isn't available in us-east-2. It retries five times, then runs without textbook passages until its next restart. |
 | The page says "AI suggestions are paused for the rest of the month" | The month's AI spending reached `LLM_MONTHLY_CAP_USD`. Check `SELECT * FROM llm_spend`; it resets on the 1st (UTC). |
+| "Voice" fails at once, and `logs api` mentions `AccessDenied` or `not authorized` | `terraform apply` hasn't run for phase 8. |
+| Voice is paused for the month | All visitors together used `VOICE_MONTHLY_CAP_MIN` minutes. It resets on the 1st (UTC). |
+| Pictures and voice both fail, typing works | Claude can't be reached: see the rows about the API key and credit, but look in `logs api`. |
+| `logs api` says `backup reader: ResourceNotFoundException` | The optional backup reader isn't set up. Harmless; or do step 4 of phase 8. |
 
 ## Sources for the prices above
 
@@ -315,5 +365,6 @@ cd bootstrap && terraform destroy   # only if you're done for good; the bucket m
 - [SQS pricing: the first million requests a month are free](https://aws.amazon.com/sqs/pricing/); an idle worker uses about a quarter of that with its 10-second long polls.
 - [DynamoDB on-demand pricing](https://aws.amazon.com/dynamodb/pricing/on-demand): billed per request; a solve is about four small writes and reads, so hundreds of solves a month cost well under a cent.
 - [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing): Haiku 5.5 at $0.10 per million input tokens and $0.50 per million output tokens on the Claude API, which the app's spending record uses (10% more with `LLM: bedrock`, Bedrock's regional-endpoint premium; override with `LLM_USD_PER_MTOK_IN` and `LLM_USD_PER_MTOK_OUT`).
+- [Amazon Transcribe pricing](https://aws.amazon.com/transcribe/pricing/): streaming is billed per second; 60 free minutes a month for the first 12 months.
 - [Amazon Bedrock pricing](https://aws.amazon.com/bedrock/pricing/) for Titan Text Embeddings V2.
 - [Claude in Amazon Bedrock](https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock): the `bedrock-mantle` endpoint, model IDs, access and regions, if you switch to Bedrock later.

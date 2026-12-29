@@ -54,6 +54,12 @@ variable "hosted_zone_name" {
   default     = ""
 }
 
+variable "ocr_image_tag" {
+  description = "Image tag of the self-hosted image reader (phase 8), as the Deploy workflow's ocr job prints it. Empty: no function, and pictures are read by Claude only."
+  type        = string
+  default     = ""
+}
+
 variable "embed_region" {
   description = "Region for Amazon Titan Text Embeddings V2 (phase 7). Same region as the server and the Bedrock project, which can't use other regions."
   type        = string

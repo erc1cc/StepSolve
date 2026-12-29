@@ -43,7 +43,7 @@ mypy_path = ["packages/core/src", "packages/jobs/src", "packages/rag/src", "pack
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["sympy", "sympy.*", "boto3", "boto3.*", "botocore", "botocore.*", "moto", "moto.*", "defusedxml", "defusedxml.*"]
+module = ["onnxruntime", "tokenizers", "numpy", "reader", "notation", "sympy", "sympy.*", "boto3", "boto3.*", "botocore", "botocore.*", "moto", "moto.*", "defusedxml", "defusedxml.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -58,10 +58,14 @@ testpaths = [
     "packages/sandbox/tests",
     "services/ai/tests",
     "services/api/tests",
+    "services/ocr/tests",
     "services/worker/tests",
 ]
 addopts = "--import-mode=importlib"
+pythonpath = ["."] # so API tests can share fakes: from services.api.tests.test_solve import ...
 filterwarnings = [
+    # The upload tests open a 144-megapixel "bomb" on purpose; stepsolve_ai.images refuses it.
+    "ignore:Image size:PIL.Image.DecompressionBombWarning",
     # On macOS, loading the Postgres driver (libpq) starts a native thread, so forking the
     # sandbox in the test process warns. The worker runs on Linux, where its supervisor
     # has exactly one thread (checked in the container: /proc/<pid>/task).

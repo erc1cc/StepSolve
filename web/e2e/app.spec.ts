@@ -118,7 +118,7 @@ test("a shared link opens its problem, and back goes to the previous one", async
   await page.goto("/?q=" + encodeURIComponent("x^2-5x+6=0"));
   await expect(cards(page)).toHaveCount(4);
   expect(sent).toEqual(["x^2-5x+6=0"]);
-  await page.locator(".chip").first().click();
+  await page.locator(".examples .chip").first().click();
   await expect.poll(() => sent.length).toBe(2);
   await page.goBack();
   await expect.poll(() => sent.at(-1)).toBe("x^2-5x+6=0");

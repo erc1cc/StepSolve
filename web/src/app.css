@@ -249,6 +249,44 @@ math-field.field::part(virtual-keyboard-toggle) { color: var(--muted); }
 }
 .chip:hover { border-color: var(--hover); background: var(--paper); }
 
+/* Pictures, the phone's camera and speech */
+.capture { margin-top: 22px; }
+.capture-ways { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.capture-ways .eyebrow { margin-right: 4px; min-width: 48px; }
+.capture-ways .hint { margin: 0 0 0 6px; }
+.capture-panel {
+  display: flex; gap: 20px; align-items: flex-start;
+  margin-top: 14px; padding: 16px;
+  background: var(--paper); border: 1px solid var(--hair-2); border-radius: 8px;
+  animation: rise .3s var(--ease);
+}
+.capture-panel > div { flex: 1; min-width: 0; }
+.capture-panel p { margin: 0 0 6px; font-size: 14px; }
+.capture-panel .capture-title { font-size: 15px; font-weight: 500; }
+.capture-panel img { max-width: 240px; max-height: 160px; border-radius: 4px; border: 1px solid var(--hair); object-fit: contain; }
+/* On a phone, "A picture" already offers the camera, and there is nothing to drop or paste. */
+@media (hover: none) and (pointer: coarse) { .not-on-touch { display: none; } }
+.capture-found { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.capture-found .chip { max-width: 100%; overflow-x: auto; }
+.chip[aria-pressed="true"] { border-color: var(--ink); background: var(--well); }
+.capture-actions { display: flex; align-items: center; gap: 14px; margin-top: 8px; }
+.heard { color: var(--ink-2); }
+.pulse-live { display: inline-block; vertical-align: middle; margin-right: 6px; background: var(--miss); }
+.qr { width: 168px; height: 168px; flex: none; border-radius: 6px; border: 1px solid var(--hair); }
+.drop-here {
+  position: fixed; inset: 12px; z-index: 30; pointer-events: none;
+  display: grid; place-items: center;
+  font-size: 22px; font-weight: 500;
+  background: var(--canvas-glass); border: 2px dashed var(--ink); border-radius: 12px;
+}
+
+/* The page a phone opens from the QR code */
+.phone { display: flex; flex-direction: column; min-height: 100svh; padding: 24px 24px max(24px, env(safe-area-inset-bottom)); }
+.phone > div { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.phone-btn { cursor: pointer; width: 100%; font-size: 17px; }
+.phone-btn[aria-disabled="true"] { opacity: .35; }
+.phone-btn:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+
 /* ---------------------------------------------------------------- result */
 
 .result-anchor { scroll-margin-top: 72px; }
@@ -444,7 +482,7 @@ math-field.field::part(virtual-keyboard-toggle) { color: var(--muted); }
 .tex-display { white-space: normal; }
 
 @media (prefers-reduced-motion: reduce) {
-  .result, .step { animation: none; }
+  .result, .step, .capture-panel { animation: none; }
   .skeleton, .pulse, .more-pending .dot { animation: none; }
   .progress i, .switch-track::after, body { transition: none; }
 }
@@ -454,4 +492,5 @@ math-field.field::part(virtual-keyboard-toggle) { color: var(--muted); }
   .body, .summary { grid-template-columns: 1fr; }
   .summary-side { align-items: flex-start; }
   .methods { position: static; }
+  .capture-panel { flex-direction: column; }
 }

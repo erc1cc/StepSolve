@@ -160,6 +160,66 @@ def user_message(
     return "\n".join(lines)
 
 
+def client_from_env(
+    provider: str = "anthropic", timeout: float = 40.0, max_retries: int = 2
+) -> tuple[Any, str]:
+    """An SDK client and the model ID to use with it.
+
+    ``anthropic``: the Claude API. The key comes from ANTHROPIC_API_KEY (in production
+    deploy.sh reads it from Parameter Store); without one, the client falls back to the
+    SDK's own credential lookup, such as an ``ant auth login`` profile on a laptop.
+    ``bedrock``: Claude in Amazon Bedrock, AWS credentials."""
+    import anthropic  # noqa: PLC0415 - production only
+
+    if provider == "bedrock":
+        region = os.environ.get("LLM_REGION") or os.environ.get("AWS_DEFAULT_REGION", "us-east-2")
+        client: Any = anthropic.AnthropicBedrockMantle(
+            aws_region=region, timeout=timeout, max_retries=max_retries
+        )
+        return client, os.environ.get("LLM_MODEL", BEDROCK_MODEL)
+    key = os.environ.get("ANTHROPIC_API_KEY") or None
+    client = anthropic.Anthropic(api_key=key, timeout=timeout, max_retries=max_retries)
+    return client, os.environ.get("LLM_MODEL", MODEL)
+
+
+def ask_json(
+    client: Any,
+    model: str,
+    system: str,
+    content: Any,
+    schema: dict[str, Any],
+    effort: str,
+    max_tokens: int = MAX_TOKENS,
+) -> tuple[dict[str, Any], int, int]:
+    """One question answered as a JSON object in ``schema``, with the tokens it used."""
+    try:
+        resp = client.messages.create(
+            model=model,
+            max_tokens=max_tokens,
+            system=system,
+            messages=[{"role": "user", "content": content}],
+            output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
+        )
+    except Exception as exc:  # noqa: BLE001 - any SDK or network error: no answer
+        raise ModelError(f"{type(exc).__name__}: {exc}") from exc
+    usage = resp.usage
+    tokens_in = int(usage.input_tokens or 0) + int(
+        getattr(usage, "cache_read_input_tokens", 0) or 0
+    )
+    tokens_in += int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+    tokens_out = int(usage.output_tokens or 0)
+    if resp.stop_reason != "end_turn":
+        raise ModelError(f"stopped: {resp.stop_reason}", tokens_in, tokens_out)
+    text = next((b.text for b in reversed(resp.content) if b.type == "text"), "")
+    try:
+        answer = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ModelError(f"not JSON: {exc}", tokens_in, tokens_out) from exc
+    if not isinstance(answer, dict):
+        raise ModelError("not an object", tokens_in, tokens_out)
+    return answer, tokens_in, tokens_out
+
+
 class ClaudeModel:
     def __init__(self, client: Any, model: str = MODEL, effort: str = "medium") -> None:
         self.client = client
@@ -168,58 +228,16 @@ class ClaudeModel:
 
     @staticmethod
     def from_env(provider: str = "anthropic") -> ClaudeModel:
-        """``anthropic``: the Claude API. The key comes from ANTHROPIC_API_KEY (in
-        production deploy.sh reads it from Parameter Store); without one, the client
-        falls back to the SDK's own credential lookup, such as an ``ant auth login``
-        profile on a laptop. ``bedrock``: Claude in Amazon Bedrock, AWS credentials."""
-        import anthropic  # noqa: PLC0415 - production only
-
-        effort = os.environ.get("LLM_EFFORT", "medium")
-        if provider == "bedrock":
-            region = os.environ.get("LLM_REGION") or os.environ.get(
-                "AWS_DEFAULT_REGION", "us-east-2"
-            )
-            client: Any = anthropic.AnthropicBedrockMantle(
-                aws_region=region, timeout=40.0, max_retries=2
-            )
-            return ClaudeModel(client, os.environ.get("LLM_MODEL", BEDROCK_MODEL), effort)
-        key = os.environ.get("ANTHROPIC_API_KEY") or None
-        client = anthropic.Anthropic(api_key=key, timeout=40.0, max_retries=2)
-        return ClaudeModel(client, os.environ.get("LLM_MODEL", MODEL), effort)
+        client, model = client_from_env(provider)
+        return ClaudeModel(client, model, os.environ.get("LLM_EFFORT", "medium"))
 
     def propose(
         self, latex: str, kind: str, existing: Sequence[str], passages: Sequence[Passage]
     ) -> Reply:
-        try:
-            resp = self.client.messages.create(
-                model=self.name,
-                max_tokens=MAX_TOKENS,
-                system=SYSTEM,
-                messages=[
-                    {"role": "user", "content": user_message(latex, kind, existing, passages)}
-                ],
-                output_config={
-                    "effort": self.effort,
-                    "format": {"type": "json_schema", "schema": SCHEMA},
-                },
-            )
-        except Exception as exc:  # noqa: BLE001 - any SDK or network error: no proposal
-            raise ModelError(f"{type(exc).__name__}: {exc}") from exc
-        usage = resp.usage
-        tokens_in = int(usage.input_tokens or 0) + int(
-            getattr(usage, "cache_read_input_tokens", 0) or 0
+        message = user_message(latex, kind, existing, passages)
+        proposal, tokens_in, tokens_out = ask_json(
+            self.client, self.name, SYSTEM, message, SCHEMA, self.effort
         )
-        tokens_in += int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
-        tokens_out = int(usage.output_tokens or 0)
-        if resp.stop_reason != "end_turn":
-            raise ModelError(f"stopped: {resp.stop_reason}", tokens_in, tokens_out)
-        text = next((b.text for b in reversed(resp.content) if b.type == "text"), "")
-        try:
-            proposal = json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise ModelError(f"not JSON: {exc}", tokens_in, tokens_out) from exc
-        if not isinstance(proposal, dict):
-            raise ModelError("not an object", tokens_in, tokens_out)
         return Reply(proposal, tokens_in, tokens_out, self.name)
 
 
