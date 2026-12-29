@@ -51,6 +51,7 @@ class Progress:
 class Jobs(Protocol):
     def submit(self, job: Job, ai: Callable[[], bool] | None = None) -> Progress: ...
     def status(self, job_id: str) -> Progress: ...
+    def waiting(self) -> int: ...
 
 
 class JobService:
@@ -118,6 +119,10 @@ class JobService:
             return Progress(job_id, None, "lost")
         return Progress(job_id, None, record.state)
 
+    def waiting(self) -> int:
+        """Jobs waiting or being solved, roughly."""
+        return self.queue.depth()
+
 
 class LazyJobs:
     """Builds the real JobService on first use, so the API starts (and reports itself
@@ -145,6 +150,9 @@ class LazyJobs:
 
     def status(self, job_id: str) -> Progress:
         return self.get().status(job_id)
+
+    def waiting(self) -> int:
+        return self.get().waiting()
 
 
 def job_service(redis_client: Any, db: Database | None, settings: Settings) -> JobService:

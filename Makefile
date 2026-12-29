@@ -69,6 +69,28 @@ stats-local:      ## The same report for the local stack, today included (needs 
 		uv run python -m stepsolve_analytics.nightly --with-today
 	uv run python -m stepsolve_analytics.report --dir .analytics/local
 
+# One visitor per address is limited to 30 solves a minute, so a flood from one machine
+# needs that lifted, and AI requests off. The last line puts the usual limits back.
+load:             ## Load test the local stack with k6: how many problems a second it takes (~2 min)
+	RATE_LIMIT_SOLVE=10000000 RATE_LIMIT_POLL=10000000 RATE_LIMIT_AI=0 $(MAKE) up
+	scripts/smoke.sh >/dev/null
+	-docker run --rm --network stepsolve_default -v "$(CURDIR)/loadtest:/loadtest:ro" \
+		-v "$(CURDIR)/golden:/golden:ro" grafana/k6:2.4.0 run --quiet /loadtest/solve.js
+	docker compose up -d api
+
+fleet-demo-local: up ## Do more solver machines clear a queue faster? Containers on this computer; free
+	uv run python scripts/fleet_demo.py --local
+
+fleet-on:         ## Phase 10: create the demo fleet on AWS (asks first); costs nothing until fleet-demo
+	git fetch -q origin main
+	terraform -chdir=infra apply -var demo_fleet_tag=$$(git rev-parse origin/main)
+
+fleet-demo:       ## The same on AWS Fargate, 1 machine then 4 (after fleet-on); a few cents
+	uv run python scripts/fleet_demo.py
+
+fleet-off:        ## Remove the demo fleet (asks first)
+	terraform -chdir=infra apply
+
 corpus:           ## List the textbook passages the full corpus would load (downloads the books once)
 	uv run python -m stepsolve_rag.ingest --list
 

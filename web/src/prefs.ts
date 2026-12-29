@@ -86,9 +86,12 @@ export function nextTheme(t: Theme): Theme {
 }
 
 /** "system" leaves the choice to the stylesheet's prefers-color-scheme rule. */
+/** `data-theme` is our own; MathLive's on-screen keyboard looks for a plain `theme`. */
 export function applyTheme(root: HTMLElement, theme: Theme): void {
-  if (theme === "system") delete root.dataset.theme;
-  else root.dataset.theme = theme;
+  for (const name of ["data-theme", "theme"]) {
+    if (theme === "system") root.removeAttribute(name);
+    else root.setAttribute(name, theme);
+  }
 }
 
 export function safeStorage(): Storage | undefined {

@@ -6,14 +6,17 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { phoneCode } from "./capture";
 import { PhonePage } from "./PhonePage";
+import { isStatusPage } from "./status";
+import { StatusPage } from "./StatusPage";
 import { startTracking } from "./track";
 
 // A phone that scanned a desktop's QR code gets the camera page instead.
 const code = phoneCode(window.location.hash);
-if (!code) startTracking();
+const status = isStatusPage(window.location.pathname);
+if (!code && !status) startTracking();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {code ? <PhonePage code={code} /> : <App />}
+    {code ? <PhonePage code={code} /> : status ? <StatusPage /> : <App />}
   </StrictMode>,
 );

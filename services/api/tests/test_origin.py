@@ -20,6 +20,9 @@ class Never:
     def status(self, job_id: str) -> Progress:
         raise AssertionError("the job service should not be reached")
 
+    def waiting(self) -> int:
+        raise AssertionError("the job service should not be reached")
+
 
 def test_without_a_secret_everything_is_open() -> None:
     client = TestClient(create_app(OK, jobs=Never(), origin_secret=""))

@@ -65,3 +65,9 @@ variable "embed_region" {
   type        = string
   default     = "us-east-2"
 }
+
+variable "demo_fleet_tag" {
+  description = "Image tag (a deployed commit) for the demo fleet of phase 10. Empty: no fleet. `make fleet-on` sets it for one apply; leave it out of terraform.tfvars, so that any ordinary apply turns the fleet off."
+  type        = string
+  default     = ""
+}

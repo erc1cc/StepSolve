@@ -287,6 +287,24 @@ math-field.field::part(virtual-keyboard-toggle) { color: var(--muted); }
 .phone-btn[aria-disabled="true"] { opacity: .35; }
 .phone-btn:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
 
+/* The public status page */
+a.wordmark, a.status { color: inherit; text-decoration: none; }
+a.status { color: var(--muted); }
+a.status:hover { color: var(--ink); }
+main.status-page { max-width: 760px; padding-top: 64px; padding-bottom: 96px; }
+.status-page h1 { margin: 0 0 40px; }
+.status-page h2 { margin: 36px 0 8px; }
+.facts { margin: 0; border-top: 1px solid var(--hair-2); }
+.facts > div {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 24px;
+  padding: 14px 0; border-bottom: 1px solid var(--hair);
+}
+.facts dt { max-width: 440px; }
+.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.facts small { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); }
+.status.part { margin: 0; display: inline; }
+.status.part i { display: inline-block; margin-right: 6px; vertical-align: middle; }
+
 /* ---------------------------------------------------------------- result */
 
 .result-anchor { scroll-margin-top: 72px; }

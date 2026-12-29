@@ -38,6 +38,7 @@ from stepsolve_api.solving import (
     Unavailable,
     job_service,
 )
+from stepsolve_api.status import Status, status_routes
 from stepsolve_api.usage import Events, NoEvents, usage_routes
 from stepsolve_api.voice import Minutes, voice_routes
 from stepsolve_core import ParseError, canonicalize, parse
@@ -372,6 +373,16 @@ def create_app(
         )
     )
     app.include_router(usage_routes(usage, limited))
+    app.include_router(
+        status_routes(
+            Status(
+                lambda: app.state.checks,
+                lambda: app.state.jobs.waiting(),
+                db.run if db is not None else None,
+            ),
+            limited,
+        )
+    )
     app.include_router(
         reading_routes(
             reader,

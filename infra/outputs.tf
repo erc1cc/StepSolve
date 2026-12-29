@@ -20,3 +20,17 @@ output "github_variables" {
     SITE_URL        = local.use_domain ? "https://${var.domain_name}" : "https://${aws_cloudfront_distribution.main.domain_name}"
   }
 }
+
+output "demo_fleet" {
+  description = "What scripts/fleet_demo.py needs; null while the demo fleet is off."
+  value = local.fleet == 0 ? null : {
+    region         = var.region
+    cluster        = aws_ecs_cluster.demo[0].name
+    task           = aws_ecs_task_definition.demo[0].arn
+    subnet         = aws_subnet.public.id
+    security_group = aws_security_group.demo[0].id
+    log_group      = aws_cloudwatch_log_group.demo[0].name
+    queue          = aws_sqs_queue.demo[0].name
+    table          = aws_dynamodb_table.demo[0].name
+  }
+}

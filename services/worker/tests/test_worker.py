@@ -19,7 +19,7 @@ from stepsolve_jobs.contract import AiRequest, Answer, Job, State
 from stepsolve_jobs.store import JobStore
 from stepsolve_jobs.testing import LocalAws, local_aws
 from stepsolve_sandbox import Limits, Pool
-from stepsolve_worker.main import Worker
+from stepsolve_worker.main import NoRedis, Worker
 from stepsolve_worker.solver import handle
 
 
@@ -164,6 +164,21 @@ def test_a_job_is_solved_saved_and_deleted(rig: Rig) -> None:
     assert rig.db.saved == [job.id]
     assert rig.aws.drain(rig.queue) == []  # the message is gone
     assert "worker:heartbeat:w1" in rig.redis.kv and "worker:sandbox:w1" in rig.redis.kv
+
+
+def test_a_demo_fleet_worker_needs_no_redis_or_postgres_and_knows_when_it_is_idle(
+    rig: Rig,
+) -> None:
+    job = job_for(r"x^2-5x+6=0")
+    rig.submit(job)
+    rig.redis = NoRedis()  # type: ignore[assignment]
+    rig.db = None  # type: ignore[assignment]
+    w = rig.worker("fleet")
+    w.last_work -= 100
+    assert w.idle_for() > 99
+    rig.run_until(finished(rig, job), w)
+    assert rig.state(job) == State.DONE and w.idle_for() < 30
+    assert rig.aws.drain(rig.queue) == []
 
 
 def test_a_duplicate_delivery_runs_once(rig: Rig) -> None:

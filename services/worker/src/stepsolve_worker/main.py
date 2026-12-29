@@ -72,6 +72,20 @@ def limits_from_env() -> Limits:
     )
 
 
+class NoRedis:
+    """For the demo fleet (phase 10, REDIS_URL=none): its machines can't reach the server's
+    Redis, and nothing waits there for its answers, which go to DynamoDB."""
+
+    def get(self, name: str) -> None:
+        return None
+
+    def set(self, name: str, value: object, ex: int) -> None:
+        return None
+
+    def ttl(self, name: str) -> int:
+        return -2
+
+
 @dataclass
 class InHand:
     job: Job
@@ -109,6 +123,7 @@ class Worker:
         self.solver = solver_fingerprint()
         self.in_hand: dict[str, InHand] = {}
         self.last_beat = 0.0
+        self.last_work = time.monotonic()
         self.stopping = False
         self._citations: tuple[float, dict[str, dict[str, str]]] | None = None
 
@@ -121,9 +136,14 @@ class Worker:
         if free > 0 and not self.stopping:
             wait = 0 if self.in_hand else idle_wait_s
             for message in self.queue.receive(free, wait):
+                self.last_work = time.monotonic()
                 self.accept(message)
         for result in self.pool.poll(0.02 if self.in_hand else 0):
             self.complete(result)
+
+    def idle_for(self) -> float:
+        """Seconds since there was anything to do."""
+        return 0.0 if self.in_hand else time.monotonic() - self.last_work
 
     def accept(self, m: Message) -> None:
         try:
@@ -341,9 +361,12 @@ def main() -> None:
     logging.getLogger("botocore").setLevel(logging.WARNING)
     worker_id = f"{socket.gethostname()}-{os.getpid()}"
     settings = Settings.from_env()
-    status = redis.Redis.from_url(
-        os.environ.get("REDIS_URL", "redis://localhost:6379/0"), socket_timeout=5
+    redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+    status: Any = (
+        NoRedis() if redis_url == "none" else redis.Redis.from_url(redis_url, socket_timeout=5)
     )
+    # The demo fleet's machines are paid for by the second: they leave when the work is done.
+    exit_idle_s = float(os.environ.get("EXIT_WHEN_IDLE_S", "0"))
     url = os.environ.get("DATABASE_URL")
     db = Database(url) if url else None
     pool = Pool(
@@ -393,6 +416,9 @@ def main() -> None:
         except Exception as exc:  # noqa: BLE001 - a dependency blip must not kill the loop
             log.warning("loop error: %s: %s", type(exc).__name__, exc)
             time.sleep(1)
+        if exit_idle_s and worker.idle_for() > exit_idle_s:
+            log.info("nothing to do for %.0f s: leaving", exit_idle_s)
+            worker.stopping = True
     pool.close()
     log.info("worker %s stopped", worker_id)
 

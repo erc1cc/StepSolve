@@ -328,6 +328,24 @@ docker compose -f compose.prod.yaml run --rm nightly
 
 **Check the nightly job:** `systemctl list-timers 'stepsolve-*'` and `journalctl -u stepsolve-stats -n 50`, from the same shell.
 
+## Phase 10: status page, load tests, demo fleet
+
+**1. Merge.** The status page needs no `terraform apply`. (If you run `terraform plan` anyway, expect no changes to resources, only a new `demo_fleet` output.) Deploy puts it at `<site_url>/status`; the "solver online" label at the top of the site links to it. Speeds appear after 20 answers.
+
+**2. Load test** your own computer, not the live site: `make load`. It takes about two minutes.
+
+**3. The demo fleet** (optional). First try it free, on your computer: `make fleet-demo-local`. Then on AWS, once Deploy is green:
+```sh
+make fleet-on      # terraform apply; expect 11 to add, 0 to change, 0 to destroy
+make fleet-demo    # 1 machine, then 4: prints how much faster 4 are
+make fleet-off     # terraform apply; expect 0 to add, 0 to change, 11 to destroy
+```
+Here, 11 to destroy is right: they are the fleet's own parts, all named `demo`. If the plan names anything else, answer `no`.
+
+- **Cost:** a machine (1 CPU, 2 GB, with its public address) is about $0.045 an hour, billed by the second, so a run costs a few cents. `make fleet-demo` stops the machines when it ends, even with Ctrl-C, and a machine with nothing to do for 5 minutes stops by itself. With no machines running, what is left costs practically nothing.
+- An ordinary `terraform apply` also removes the fleet. Don't put `demo_fleet_tag` in `terraform.tfvars`.
+- It never touches the live site: its queue, table and permissions are its own.
+
 ## Day to day
 
 **Roll back.** Go to **Actions → Deploy → Run workflow** and enter an older commit SHA. Its images are still in ECR (the last 10 are kept), so the run only restarts them.
@@ -386,12 +404,17 @@ cd bootstrap && terraform destroy   # only if you're done for good; the bucket m
 | `logs api` says `backup reader: ResourceNotFoundException` | The optional backup reader isn't set up. Harmless; or do step 4 of phase 8. |
 | `make stats` says "No statistics yet" | Normal until the night after the first visits. After that, look at the nightly job's log (phase 9). |
 | The nightly job says `AccessDenied` | `terraform apply` hasn't run for phase 9. The days are kept and archived the next night. |
+| `/status` shows "Not enough yet" | Normal until there have been 20 answers in 7 days (for the AI figure, 20 AI methods in 30 days). |
+| `make fleet-demo` says `CannotPullContainer` | The last commit on `main` hasn't finished deploying, so its image doesn't exist yet. Wait for Deploy, then `make fleet-on` again. |
+| `make fleet-demo` says `Unable to assume the service linked role` | The first use of ECS in an account sets that role up. Wait a minute and try again. |
+| `make fleet-demo` says AWS couldn't start every machine | New accounts can have a low limit on Fargate CPUs. Ask for more under **Service Quotas**, or run `uv run python scripts/fleet_demo.py --machines 2`. |
 
 ## Sources for the prices above
 
 - [EC2 On-Demand pricing](https://aws.amazon.com/ec2/pricing/on-demand/), plus third-party aggregators for us-west-2 t4g rates ([DevZero](https://www.devzero.io/instances/aws/t4g.micro), [Holori](https://calculator.holori.com/aws/ec2/t4g.micro)). Spot prices move, so check the console.
 - [Public IPv4 address charge, $0.005/hour](https://aws.amazon.com/blogs/aws/new-aws-public-ipv4-address-charge-public-ip-insights/)
 - [AWS Free Tier: $100 + up to $100 in credits, 6-month Free plan](https://aws.amazon.com/about-aws/whats-new/2025/07/aws-free-tier-credits-month-free-plan)
+- [AWS Fargate pricing](https://aws.amazon.com/fargate/pricing/): $0.03238 per CPU-hour and $0.00356 per GB-hour on ARM. That is the US East (N. Virginia) price; Ohio is expected to match, so check the page before relying on it.
 - [SQS pricing: the first million requests a month are free](https://aws.amazon.com/sqs/pricing/); an idle worker uses about a quarter of that with its 10-second long polls.
 - [DynamoDB on-demand pricing](https://aws.amazon.com/dynamodb/pricing/on-demand): billed per request; a solve is about four small writes and reads, so hundreds of solves a month cost well under a cent.
 - [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing): Haiku 5.5 at $0.10 per million input tokens and $0.50 per million output tokens on the Claude API, which the app's spending record uses (10% more with `LLM: bedrock`, Bedrock's regional-endpoint premium; override with `LLM_USD_PER_MTOK_IN` and `LLM_USD_PER_MTOK_OUT`).
