@@ -20,13 +20,13 @@ from stepsolve_ai.budget import Budget, Prices, month
 from stepsolve_ai.llm import (
     DEMO,
     SCHEMA,
-    BedrockModel,
+    ClaudeModel,
     FakeModel,
     ModelError,
     Reply,
     user_message,
 )
-from stepsolve_ai.main import Loop
+from stepsolve_ai.main import Loop, model_from_env
 from stepsolve_ai.service import AiService
 from stepsolve_core import canonicalize, parse
 from stepsolve_core.jobs import solution_key, solver_fingerprint
@@ -177,11 +177,11 @@ class FakeClient:
         return self.resp
 
 
-def test_bedrock_model_sends_the_schema_and_reads_the_json_block() -> None:
+def test_claude_model_sends_the_schema_and_reads_the_json_block() -> None:
     client = FakeClient(fake_response(json.dumps({"methods": []})))
-    reply = BedrockModel(client).propose("x=1", "equation", [], [])
-    assert reply == Reply({"methods": []}, 1000, 300, "anthropic.claude-haiku-5-5")
-    assert client.kwargs["model"] == "anthropic.claude-haiku-5-5"
+    reply = ClaudeModel(client).propose("x=1", "equation", [], [])
+    assert reply == Reply({"methods": []}, 1000, 300, "claude-haiku-5-5")
+    assert client.kwargs["model"] == "claude-haiku-5-5"
     fmt = client.kwargs["output_config"]["format"]
     assert fmt == {"type": "json_schema", "schema": SCHEMA}
     assert client.kwargs["output_config"]["effort"] == "medium"
@@ -198,13 +198,41 @@ def test_bedrock_model_sends_the_schema_and_reads_the_json_block() -> None:
         (FakeClient(error=TimeoutError("slow")), "TimeoutError"),
     ],
 )
-def test_bedrock_model_failures_are_model_errors_with_their_tokens(
+def test_claude_model_failures_are_model_errors_with_their_tokens(
     client: Any, message: str
 ) -> None:
     with pytest.raises(ModelError, match=message) as info:
-        BedrockModel(client).propose("x=1", "equation", [], [])
+        ClaudeModel(client).propose("x=1", "equation", [], [])
     if client.error is None:
         assert info.value.input_tokens == 1000 and info.value.output_tokens == 300
+
+
+def test_prices_follow_the_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LLM_USD_PER_MTOK_IN", raising=False)
+    monkeypatch.delenv("LLM_USD_PER_MTOK_OUT", raising=False)
+    monkeypatch.setenv("LLM", "anthropic")
+    assert Prices.from_env().input_per_mtok == Decimal("0.10")
+    monkeypatch.setenv("LLM", "bedrock")
+    assert Prices.from_env().output_per_mtok == Decimal("0.55")
+
+
+def test_model_from_env_picks_the_provider_and_its_model_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import anthropic
+
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    monkeypatch.setenv("LLM", "anthropic")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    model = model_from_env()
+    assert isinstance(model, ClaudeModel) and model.name == "claude-haiku-5-5"
+    assert isinstance(model.client, anthropic.Anthropic)
+    monkeypatch.setenv("LLM", "bedrock")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-2")
+    model = model_from_env()
+    assert isinstance(model, ClaudeModel) and model.name == "anthropic.claude-haiku-5-5"
+    monkeypatch.setenv("LLM", "fake")
+    assert isinstance(model_from_env(), FakeModel)
 
 
 # -- the budget ----------------------------------------------------------------------
@@ -212,8 +240,8 @@ def test_bedrock_model_failures_are_model_errors_with_their_tokens(
 
 def test_prices() -> None:
     p = Prices()
-    assert p.cost(1_000_000, 0) == Decimal("0.11")
-    assert p.cost(0, 1_000_000) == Decimal("0.55")
+    assert p.cost(1_000_000, 0) == Decimal("0.10")
+    assert p.cost(0, 1_000_000) == Decimal("0.50")
     assert p.cost(0, 0, 1_000_000) == Decimal("0.02")
     assert month(datetime(2027, 1, 31, 23, 59, tzinfo=UTC)) == "2027-01"
 
@@ -225,7 +253,8 @@ def test_budget_stops_calls_at_the_cap_and_resets_each_month() -> None:
     db.migrate()
     now = [datetime(2031, 5, 3, tzinfo=UTC)]
     db.run("DELETE FROM llm_spend WHERE month IN ('2031-05', '2031-06')")
-    budget = Budget(db, Decimal("0.01"), Prices(), clock=lambda: now[0])
+    bedrock = Prices(Decimal("0.11"), Decimal("0.55"))
+    budget = Budget(db, Decimal("0.01"), bedrock, clock=lambda: now[0])
     assert budget.allows(10_000, 8_000)  # worst case about $0.0055
     budget.record(10_000, 8_000)
     assert budget.spent() == Decimal("0.005500")

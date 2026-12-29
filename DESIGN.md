@@ -53,7 +53,7 @@ UI: method cards (technique, when to use it, step count, verified badge) → ste
 
 - One small t4g EC2 instance running Docker Compose: API (FastAPI), worker, Postgres + pgvector, Redis. Nightly `pg_dump` to S3.
 - Pay-per-use: SQS, DynamoDB, S3, Lambda for OCR, Transcribe, CloudFront for the frontend. Route 53 with a real domain.
-- LLM: Claude Haiku 5.5 through Claude in Amazon Bedrock, with a **$5/month spend cap enforced in the app** (SymPy-only once it's hit), plus 10 new problems per visitor per hour. Proposals are saved per problem, so a problem asked again costs nothing, even after a solver change.
+- LLM: Claude Haiku 5.5 through the Claude API (Bedrock refuses Anthropic models to new accounts; switchable with one setting), with a **$5/month spend cap enforced in the app** (SymPy-only once it's hit), plus 10 new problems per visitor per hour. Proposals are saved per problem, so a problem asked again costs nothing, even after a solver change.
 - AWS Budgets alarms at $8 and $12.
 - Terraform for everything, plus GitHub Actions CI/CD.
 - Observability: JSON logs and a few metrics in CloudWatch (free tier), and a public `/status` page with live p50/p95 latency, cache hit rate, queue depth and verified-method rate. Prometheus and Grafana run in local Compose only.
@@ -88,7 +88,7 @@ Each phase is one branch and one PR, with passing tests and a "what to try" note
 4. First AWS deploy (Terraform, EC2, CloudFront, CI/CD)
 5. Job queue (SQS), DynamoDB job state, Redis cache
 6. Frontend: MathLive input, method cards, walkthrough
-7. Corpus ingestion, RAG, LLM-proposed methods (Bedrock)
+7. Corpus ingestion, RAG, LLM-proposed methods (Claude API; Titan embeddings on Bedrock)
 8. Photo OCR (Lambda), phone photo cleanup, QR handoff, voice (Transcribe)
 9. Analytics pipeline
 10. `/status`, k6 runs, Fargate demo fleet

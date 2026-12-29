@@ -6,8 +6,8 @@ worst case it could cost is added to what has been spent; if that would pass the
 there is no call and the student gets the solver's own methods only. Months are UTC.
 
 Prices are settings, per million tokens. The defaults are Claude Haiku 5.5's list
-price plus Bedrock's 10% regional-endpoint premium, so the cap errs on the safe side;
-check the Bedrock pricing page and set LLM_USD_PER_MTOK_IN/OUT if they differ.
+price on the Claude API ($0.10 in, $0.50 out), or with LLM=bedrock that plus Bedrock's
+10% regional-endpoint premium. Set LLM_USD_PER_MTOK_IN/OUT if the price changes.
 """
 
 from __future__ import annotations
@@ -25,16 +25,17 @@ MILLION = Decimal(1_000_000)
 
 @dataclass(frozen=True)
 class Prices:
-    input_per_mtok: Decimal = Decimal("0.11")
-    output_per_mtok: Decimal = Decimal("0.55")
+    input_per_mtok: Decimal = Decimal("0.10")
+    output_per_mtok: Decimal = Decimal("0.50")
     embed_per_mtok: Decimal = Decimal("0.02")  # Titan Text Embeddings V2
 
     @staticmethod
     def from_env() -> Prices:
         env = os.environ.get
+        bedrock = env("LLM") == "bedrock"
         return Prices(
-            Decimal(env("LLM_USD_PER_MTOK_IN", "0.11")),
-            Decimal(env("LLM_USD_PER_MTOK_OUT", "0.55")),
+            Decimal(env("LLM_USD_PER_MTOK_IN", "0.11" if bedrock else "0.10")),
+            Decimal(env("LLM_USD_PER_MTOK_OUT", "0.55" if bedrock else "0.50")),
             Decimal(env("EMBED_USD_PER_MTOK", "0.02")),
         )
 

@@ -28,11 +28,15 @@ aws ecr get-login-password --region "$REGION" |
 echo "== writing .env for $TAG"
 umask 077
 ORIGIN_SECRET=$(param /stepsolve/origin_secret)
+# Optional (phase 7): you put it in Parameter Store yourself (DEPLOY.md). Without it the
+# site still solves everything; the AI service just logs that it has no key.
+ANTHROPIC_API_KEY=$(param /stepsolve/anthropic_api_key 2>/dev/null || true)
 cat >.env.new <<EOF
 API_IMAGE=$REGISTRY/stepsolve-api:$TAG
 WORKER_IMAGE=$REGISTRY/stepsolve-worker:$TAG
 POSTGRES_PASSWORD=$(param /stepsolve/postgres_password)
 ORIGIN_SECRET=$ORIGIN_SECRET
+ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY
 AWS_REGION=$REGION
 EOF
 mv .env.new .env

@@ -5,8 +5,9 @@ order and the spending record stay simple. The corpus loads in a background thre
 start (this process never forks, so threads are fine here), and requests are served
 meanwhile, without textbook passages until it is in.
 
-Settings (environment): LLM=bedrock|fake, EMBEDDER=titan|hash, CORPUS=full|sample|off,
-LLM_MONTHLY_CAP_USD (5), LLM_MODEL, LLM_EFFORT, LLM_REGION, EMBED_REGION.
+Settings (environment): LLM=anthropic|bedrock|fake, ANTHROPIC_API_KEY, EMBEDDER=titan|hash,
+CORPUS=full|sample|off, LLM_MONTHLY_CAP_USD (5), LLM_MODEL, LLM_EFFORT, LLM_REGION,
+EMBED_REGION.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from typing import Any
 import redis
 
 from stepsolve_ai.budget import Budget
-from stepsolve_ai.llm import BedrockModel, FakeModel, Model
+from stepsolve_ai.llm import ClaudeModel, FakeModel, Model
 from stepsolve_ai.service import AiService
 from stepsolve_jobs.cache import SolutionCache
 from stepsolve_jobs.config import Settings, client
@@ -41,7 +42,15 @@ HEARTBEAT_KEY = "ai:heartbeat"
 
 
 def model_from_env() -> Model:
-    return BedrockModel.from_env() if os.environ.get("LLM") == "bedrock" else FakeModel()
+    provider = os.environ.get("LLM", "fake")
+    if provider not in ("anthropic", "bedrock"):
+        return FakeModel()
+    if provider == "anthropic" and not os.environ.get("ANTHROPIC_API_KEY"):
+        log.warning(
+            "LLM=anthropic but no ANTHROPIC_API_KEY: model calls will fail until "
+            "/stepsolve/anthropic_api_key is in Parameter Store and the app is redeployed"
+        )
+    return ClaudeModel.from_env(provider)
 
 
 def load_corpus(db: Database, embedder: Embedder, budget: Budget | None) -> None:

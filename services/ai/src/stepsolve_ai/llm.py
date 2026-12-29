@@ -1,10 +1,13 @@
 """Asking a language model for more methods.
 
-``BedrockModel`` calls Claude Haiku 5.5 through Claude in Amazon Bedrock (the Messages
-API on the ``bedrock-mantle`` endpoint), with structured outputs, so the reply is JSON
-in ``SCHEMA``. That only guarantees the shape: every method is still parsed by our own
-parser and checked by SymPy in the sandbox before anyone sees it
-(stepsolve_core.solve.proposal). ``FakeModel`` stands in for tests and the local stack.
+``ClaudeModel`` calls Claude Haiku 5.5 through the Messages API, with structured
+outputs, so the reply is JSON in ``SCHEMA``. Two ways to reach it (``LLM``):
+``anthropic``, the Claude API with an API key (production), or ``bedrock``, Claude in
+Amazon Bedrock on the ``bedrock-mantle`` endpoint, signed with AWS credentials, for an
+AWS account that has been granted the model. Structured outputs only guarantee the
+shape: every method is still parsed by our own parser and checked by SymPy in the
+sandbox before anyone sees it (stepsolve_core.solve.proposal). ``FakeModel`` stands in
+for tests and the local stack.
 
 Bump ``PROMPT_VERSION`` whenever the prompt or schema changes: saved proposals are
 filed under it, so a new prompt asks again instead of reusing old answers.
@@ -24,7 +27,8 @@ from stepsolve_rag.passages import Passage
 log = logging.getLogger("stepsolve.ai")
 
 PROMPT_VERSION = "p1"
-MODEL = "anthropic.claude-haiku-5-5"
+MODEL = "claude-haiku-5-5"  # the Claude API's ID
+BEDROCK_MODEL = "anthropic.claude-haiku-5-5"  # the same model on bedrock-mantle
 MAX_TOKENS = 8000  # adaptive thinking counts toward this
 PASSAGE_CHARS = 1800
 
@@ -156,21 +160,32 @@ def user_message(
     return "\n".join(lines)
 
 
-class BedrockModel:
+class ClaudeModel:
     def __init__(self, client: Any, model: str = MODEL, effort: str = "medium") -> None:
         self.client = client
         self.name = model
         self.effort = effort
 
     @staticmethod
-    def from_env() -> BedrockModel:
-        from anthropic import AnthropicBedrockMantle  # noqa: PLC0415 - production only
+    def from_env(provider: str = "anthropic") -> ClaudeModel:
+        """``anthropic``: the Claude API. The key comes from ANTHROPIC_API_KEY (in
+        production deploy.sh reads it from Parameter Store); without one, the client
+        falls back to the SDK's own credential lookup, such as an ``ant auth login``
+        profile on a laptop. ``bedrock``: Claude in Amazon Bedrock, AWS credentials."""
+        import anthropic  # noqa: PLC0415 - production only
 
-        region = os.environ.get("LLM_REGION") or os.environ.get("AWS_DEFAULT_REGION", "us-east-2")
-        client = AnthropicBedrockMantle(aws_region=region, timeout=40.0, max_retries=2)
-        return BedrockModel(
-            client, os.environ.get("LLM_MODEL", MODEL), os.environ.get("LLM_EFFORT", "medium")
-        )
+        effort = os.environ.get("LLM_EFFORT", "medium")
+        if provider == "bedrock":
+            region = os.environ.get("LLM_REGION") or os.environ.get(
+                "AWS_DEFAULT_REGION", "us-east-2"
+            )
+            client: Any = anthropic.AnthropicBedrockMantle(
+                aws_region=region, timeout=40.0, max_retries=2
+            )
+            return ClaudeModel(client, os.environ.get("LLM_MODEL", BEDROCK_MODEL), effort)
+        key = os.environ.get("ANTHROPIC_API_KEY") or None
+        client = anthropic.Anthropic(api_key=key, timeout=40.0, max_retries=2)
+        return ClaudeModel(client, os.environ.get("LLM_MODEL", MODEL), effort)
 
     def propose(
         self, latex: str, kind: str, existing: Sequence[str], passages: Sequence[Passage]

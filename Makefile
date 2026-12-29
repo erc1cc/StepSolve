@@ -42,7 +42,7 @@ queue-test: up     ## Queue fault tests against the local stand-ins (ElasticMQ, 
 bench: up         ## Time every golden problem through the stack, then again from the cache
 	uv run python scripts/bench_solve.py
 
-llm-eval:         ## Ask the real model (Bedrock, your AWS credentials) about the golden problems; costs ~$0.10
+llm-eval:         ## Ask the real model (Claude API key) about the golden problems; costs ~$0.10
 	uv run python scripts/llm_eval.py
 
 corpus:           ## List the textbook passages the full corpus would load (downloads the books once)

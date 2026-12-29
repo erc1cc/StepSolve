@@ -4,7 +4,7 @@ Type, photograph or say a calculus or linear algebra problem. StepSolve shows se
 
 The full design and phase plan are in [DESIGN.md](DESIGN.md).
 
-**Status:** phase 7. Typed problems (including definite and double integrals) are solved with SymPy-only methods, each step verified, inside a sandboxed process pool. A language model (Claude Haiku 5.5 on Bedrock), shown the closest worked examples from two open textbooks, then proposes more methods; each is parsed by our own parser and checked step by step in the same sandbox, and only those that pass are added. Every method links to the textbook section that teaches it. The browser shows each verified method as a card and walks through it one step at a time, with "why?" notes, a "try it first" mode, a math palette, shareable links, recent problems and dark mode. Jobs travel over SQS with their state in DynamoDB; answers are cached in Redis and kept in Postgres. The AWS deploy (Terraform, GitHub Actions, one EC2 instance behind CloudFront) is in [DEPLOY.md](DEPLOY.md). Phase 8 adds photo, screenshot and voice input.
+**Status:** phase 7. Typed problems (including definite and double integrals) are solved with SymPy-only methods, each step verified, inside a sandboxed process pool. A language model (Claude Haiku 5.5 on the Claude API), shown the closest worked examples from two open textbooks, then proposes more methods; each is parsed by our own parser and checked step by step in the same sandbox, and only those that pass are added. Every method links to the textbook section that teaches it. The browser shows each verified method as a card and walks through it one step at a time, with "why?" notes, a "try it first" mode, a math palette, shareable links, recent problems and dark mode. Jobs travel over SQS with their state in DynamoDB; answers are cached in Redis and kept in Postgres. The AWS deploy (Terraform, GitHub Actions, one EC2 instance behind CloudFront) is in [DEPLOY.md](DEPLOY.md). Phase 8 adds photo, screenshot and voice input.
 
 ## Run it locally
 
@@ -21,7 +21,7 @@ make infra-check   # terraform fmt + validate (no AWS calls)
 make web           # the UI at http://localhost:5173 (with the stack up)
 make web-e2e       # browser tests of the UI against a fake API (Playwright)
 make corpus        # list the textbook passages the full corpus would load
-make llm-eval      # ask the real model (Bedrock, your AWS credentials) about the golden set; ~$0.10
+make llm-eval      # ask the real model (Claude API key) about the golden set; ~$0.10
 make down
 ```
 
@@ -102,7 +102,7 @@ The corpus (`packages/rag`): the chapters of OpenStax *Calculus* (CNXML and Math
 | `services/api` | FastAPI app (`/api/healthz`, `/api/readyz`, `/api/solve`, `/api/jobs/<id>`, `/api/sandbox`), rate limits |
 | `services/worker` | Runs the pool, fed from SQS; heartbeat for readiness; sends AI requests, runs check jobs, adds citations |
 | `packages/rag` | Textbook corpus: OpenStax and Hefferon readers, technique tags, embeddings, pgvector search |
-| `services/ai` | AI service: retrieval, Claude Haiku 5.5 on Bedrock (structured outputs), the monthly spend cap |
+| `services/ai` | AI service: retrieval, Claude Haiku 5.5 on the Claude API (structured outputs), the monthly spend cap |
 | `golden/typed.json` | Typed golden set: input, kind, methods that must verify, expected answer |
 | `web` | React + TypeScript frontend (Vite): `src/components/` (method cards, walkthrough, palette), pure logic in `src/walkthrough.ts` and `src/prefs.ts`, Playwright tests in `e2e/` |
 | `compose.yaml` | Local stack |

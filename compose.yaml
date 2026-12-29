@@ -79,8 +79,8 @@ services:
 
   # Phase 7: textbook retrieval and model-proposed methods. Locally a fake model and a
   # hashing embedder over two bundled textbook files, so it runs offline and costs
-  # nothing; production uses Claude Haiku 5.5 and Titan embeddings on Bedrock over the
-  # full chapters (deploy/compose.prod.yaml).
+  # nothing; production uses Claude Haiku 5.5 on the Claude API and Titan embeddings on
+  # Bedrock over the full chapters (deploy/compose.prod.yaml).
   ai:
     build:
       context: .

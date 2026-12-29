@@ -82,8 +82,12 @@ services:
       <<: *aws
       DATABASE_URL: postgresql://stepsolve:${POSTGRES_PASSWORD}@postgres:5432/stepsolve
       REDIS_URL: redis://redis:6379/0
-      LLM: bedrock
-      LLM_MODEL: anthropic.claude-haiku-5-5
+      # The Claude API, with the key deploy.sh reads from Parameter Store. For Bedrock
+      # instead (an account granted the model): LLM: bedrock, LLM_MODEL:
+      # anthropic.claude-haiku-5-5.
+      LLM: anthropic
+      LLM_MODEL: claude-haiku-5-5
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       LLM_MONTHLY_CAP_USD: "5"
       EMBEDDER: titan
       EMBED_REGION: us-east-2 # keep equal to embed_region in infra/variables.tf

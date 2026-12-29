@@ -4,8 +4,9 @@
     uv run python scripts/llm_eval.py --yes --limit 10
 
 For each typed golden problem the model can take (golden/typed.json), this finds the
-solver's own methods, asks the real model (Claude Haiku 5.5 on Bedrock, with your AWS
-credentials) for more, and checks every proposed method exactly as the worker does.
+solver's own methods, asks the real model (Claude Haiku 5.5 on the Claude API, with
+ANTHROPIC_API_KEY or an ``ant auth login`` profile; LLM=bedrock for Bedrock) for more,
+and checks every proposed method exactly as the worker does.
 It reports how many were proposed and how many passed, why the rest failed, and what
 it cost. Without passages from the textbook corpus, so it measures the model alone.
 
@@ -23,7 +24,7 @@ from collections import Counter
 from pathlib import Path
 
 from stepsolve_ai.budget import Prices
-from stepsolve_ai.llm import BedrockModel, ModelError
+from stepsolve_ai.llm import ClaudeModel, ModelError
 from stepsolve_core import parse
 from stepsolve_core.jobs import PROPOSAL_KINDS
 from stepsolve_core.solve import solve
@@ -45,7 +46,8 @@ def main() -> int:
         if answer.strip().lower() != "y":
             return 1
     os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-2")
-    model = BedrockModel.from_env()
+    os.environ.setdefault("LLM", "anthropic")
+    model = ClaudeModel.from_env(os.environ["LLM"])
     prices = Prices.from_env()
     proposed = passed = calls = failed_calls = 0
     tokens_in = tokens_out = 0
